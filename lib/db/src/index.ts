@@ -1,6 +1,7 @@
+import fs from "node:fs";
+import path from "node:path";
 import { drizzle, type BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
 import Database from "better-sqlite3";
-import path from "node:path";
 import * as schema from "./schema/index.js";
 import { resolveDbPackageRoot } from "./paths.js";
 
@@ -36,6 +37,9 @@ export function resolveSqliteDbPath(overridePath?: string): string {
 
 export function createDatabaseConnection(overridePath?: string): DatabaseConnection {
   const dbPath = resolveSqliteDbPath(overridePath);
+  if (dbPath !== ":memory:") {
+    fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+  }
   const sqlite = new Database(dbPath);
   sqlite.pragma("foreign_keys = ON");
   sqlite.pragma("busy_timeout = 5000");

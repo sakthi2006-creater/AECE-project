@@ -28,17 +28,31 @@ const app = createApp({
   database: customDb,
 });
 
+if (config.isProduction && !app.get("aeceFrontendServed")) {
+  logger.error(
+    "Built frontend bundle (artifacts/aece/dist/public/index.html) was not found. Run `pnpm run build` before starting in production.",
+  );
+  if (customDb) {
+    customDb.close();
+  } else {
+    closeDefaultDatabase();
+  }
+  process.exit(1);
+}
+
 const server = http.createServer(app);
 setupWebSocket(server, app.get("aeceAuthService"));
 
-server.listen(config.port, () => {
+server.listen(config.port, "0.0.0.0", () => {
   logger.info(
     {
+      host: "0.0.0.0",
       port: config.port,
       nodeEnv: config.nodeEnv,
       aiProvider: config.ai.provider,
+      frontendServed: Boolean(app.get("aeceFrontendServed")),
     },
-    "AECE 2.0 API Server listening with /api/v1 and WebSocket support",
+    "AECE 2.0 Server listening with frontend static hosting, /api/v1, and WebSocket support",
   );
 });
 

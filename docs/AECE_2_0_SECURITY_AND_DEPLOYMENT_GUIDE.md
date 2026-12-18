@@ -40,3 +40,4 @@
    - Verify `pnpm run typecheck`, `pnpm run test`, and `pnpm run build` all pass on the release commit.
    - Confirm `GET /api/v1/health/ready` reports `database.integrityOk: true`.
    - Confirm `GET /api/v1/audit/verify` returns `valid: true` for active workspaces.
+   - For single-service Render hosting (Vite static bundle + Express + `/ws` on one origin with `/var/data/aece.sqlite`), see [AECE_2_0_RENDER_DEPLOYMENT.md](./AECE_2_0_RENDER_DEPLOYMENT.md).

@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import express, { type Express } from "express";
 import cookieParser from "cookie-parser";
 import pinoHttp from "pino-http";
@@ -40,6 +42,38 @@ export interface CreateAppOptions {
   database?: Pick<DatabaseConnection, "db" | "sqlite" | "dbPath">;
   aiFetch?: FetchLike;
   enableHttpLogging?: boolean;
+  frontendDistDir?: string;
+  serveFrontend?: boolean;
+}
+
+export function resolveFrontendDistDir(overrideDir?: string): string | null {
+  if (overrideDir) {
+    const resolved = path.resolve(overrideDir);
+    return fs.existsSync(path.join(resolved, "index.html")) ? resolved : null;
+  }
+
+  const candidates: string[] = [];
+  let current = process.cwd();
+  for (let i = 0; i < 6; i += 1) {
+    candidates.push(path.join(current, "artifacts", "aece", "dist", "public"));
+    candidates.push(path.join(current, "aece", "dist", "public"));
+    const parent = path.dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+
+  if (typeof __dirname === "string") {
+    candidates.push(path.resolve(__dirname, "..", "..", "aece", "dist", "public"));
+    candidates.push(path.resolve(__dirname, "..", "..", "..", "artifacts", "aece", "dist", "public"));
+  }
+
+  for (const candidate of candidates) {
+    if (fs.existsSync(path.join(candidate, "index.html"))) {
+      return candidate;
+    }
+  }
+
+  return null;
 }
 
 export function createApp(options: CreateAppOptions = {}): Express {
@@ -79,6 +113,9 @@ export function createApp(options: CreateAppOptions = {}): Express {
 
   const app: Express = express();
   app.disable("x-powered-by");
+  if (config.isProduction) {
+    app.set("trust proxy", 1);
+  }
   app.set("aeceAuthService", authService);
 
   app.use(requestContext);
@@ -136,6 +173,55 @@ export function createApp(options: CreateAppOptions = {}): Express {
       scenariosService,
     }),
   );
+
+  // Never allow unmatched /api/* requests to fall through to SPA HTML
+  app.use("/api", notFoundHandler);
+
+  const shouldServeFrontend = options.serveFrontend !== false;
+  const frontendDistDir = shouldServeFrontend
+    ? resolveFrontendDistDir(options.frontendDistDir)
+    : null;
+  const frontendIndexPath = frontendDistDir ? path.join(frontendDistDir, "index.html") : null;
+  app.set("aeceFrontendServed", Boolean(frontendIndexPath));
+
+  if (frontendDistDir && frontendIndexPath) {
+    app.use(
+      express.static(frontendDistDir, {
+        index: "index.html",
+        maxAge: config.isProduction ? "1h" : 0,
+        setHeaders: (res, filePath) => {
+          if (path.basename(filePath) === "index.html") {
+            res.setHeader("Cache-Control", "no-cache");
+          }
+        },
+      }),
+    );
+
+    // Express 5 safe SPA fallback without wildcard path-to-regexp errors
+    app.use((req, res, next) => {
+      if (req.method !== "GET" && req.method !== "HEAD") {
+        next();
+        return;
+      }
+      if (
+        req.path === "/api" ||
+        req.path.startsWith("/api/") ||
+        req.path === "/ws" ||
+        req.path.startsWith("/ws/")
+      ) {
+        next();
+        return;
+      }
+      if (path.posix.extname(req.path)) {
+        next();
+        return;
+      }
+      res.setHeader("Cache-Control", "no-cache");
+      res.sendFile(frontendIndexPath, (err) => {
+        if (err) next(err);
+      });
+    });
+  }
 
   app.use(notFoundHandler);
   app.use(errorHandler);

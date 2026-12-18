@@ -10,6 +10,7 @@ const rawEnvSchema = z.object({
   PORT: z.string().optional(),
   LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).default("info"),
   CORS_ORIGIN: z.string().optional(),
+  RENDER_EXTERNAL_URL: z.string().optional(),
   REQUEST_BODY_LIMIT: z.string().min(2).default("1mb"),
   SQLITE_DB_PATH: z.string().optional(),
   AI_PROVIDER: z.enum(["ollama", "disabled", "openai"]).default("ollama"),
@@ -67,13 +68,20 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     throw new ConfigurationError(`Invalid PORT value: "${rawPort}". Expected integer 1-65535.`);
   }
 
-  const rawCors = data.CORS_ORIGIN ?? (isProduction ? undefined : "http://localhost:5173,http://127.0.0.1:5173");
+  const renderExternalUrl = data.RENDER_EXTERNAL_URL?.trim();
+  const rawCors =
+    data.CORS_ORIGIN ??
+    (renderExternalUrl && renderExternalUrl.length > 0
+      ? renderExternalUrl
+      : isProduction
+        ? undefined
+        : "http://localhost:5173,http://127.0.0.1:5173");
   if (!rawCors) {
     throw new ConfigurationError("CORS_ORIGIN environment variable is required in production.");
   }
   const corsOrigins = rawCors
     .split(",")
-    .map((origin) => origin.trim())
+    .map((origin) => origin.trim().replace(/\/+$/, ""))
     .filter((origin) => origin.length > 0);
 
   if (corsOrigins.length === 0) {
