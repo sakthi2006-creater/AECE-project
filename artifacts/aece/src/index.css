@@ -1,0 +1,280 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --font-sans: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-display: "Plus Jakarta Sans", "Inter", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --color-background: hsl(var(--background));
+  --color-foreground: hsl(var(--foreground));
+  --color-card: hsl(var(--card));
+  --color-card-foreground: hsl(var(--card-foreground));
+  --color-popover: hsl(var(--popover));
+  --color-popover-foreground: hsl(var(--popover-foreground));
+  --color-primary: hsl(var(--primary));
+  --color-primary-foreground: hsl(var(--primary-foreground));
+  --color-secondary: hsl(var(--secondary));
+  --color-secondary-foreground: hsl(var(--secondary-foreground));
+  --color-muted: hsl(var(--muted));
+  --color-muted-foreground: hsl(var(--muted-foreground));
+  --color-accent: hsl(var(--accent));
+  --color-accent-foreground: hsl(var(--accent-foreground));
+  --color-destructive: hsl(var(--destructive));
+  --color-destructive-foreground: hsl(var(--destructive-foreground));
+  --color-border: hsl(var(--border));
+  --color-input: hsl(var(--input));
+  --color-ring: hsl(var(--ring));
+}
+
+:root {
+  --background: 220 20% 97%;
+  --foreground: 222 38% 10%;
+  --card: 0 0% 100%;
+  --card-foreground: 222 38% 10%;
+  --popover: 0 0% 100%;
+  --popover-foreground: 222 38% 10%;
+  --primary: 217 91% 52%;
+  --primary-foreground: 0 0% 100%;
+  --secondary: 220 16% 92%;
+  --secondary-foreground: 222 30% 18%;
+  --muted: 220 16% 93%;
+  --muted-foreground: 220 14% 42%;
+  --accent: 192 91% 38%;
+  --accent-foreground: 0 0% 100%;
+  --destructive: 0 76% 52%;
+  --destructive-foreground: 0 0% 100%;
+  --border: 220 16% 86%;
+  --input: 220 16% 84%;
+  --ring: 217 91% 52%;
+  --radius: 0.625rem;
+}
+
+.dark {
+  /* AECE 2.0 Obsidian & Midnight Slate Research Palette */
+  --background: 224 38% 5%;
+  --foreground: 216 32% 94%;
+  --card: 223 34% 8%;
+  --card-foreground: 216 32% 94%;
+  --popover: 223 34% 9%;
+  --popover-foreground: 216 32% 94%;
+  --primary: 217 91% 60%;
+  --primary-foreground: 224 45% 8%;
+  --secondary: 222 26% 13%;
+  --secondary-foreground: 216 28% 88%;
+  --muted: 222 28% 12%;
+  --muted-foreground: 218 16% 58%;
+  --accent: 190 90% 48%;
+  --accent-foreground: 224 45% 8%;
+  --destructive: 0 74% 58%;
+  --destructive-foreground: 0 0% 100%;
+  --border: 222 22% 16%;
+  --input: 222 24% 17%;
+  --ring: 217 91% 60%;
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  html {
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    @apply bg-background text-foreground font-sans antialiased selection:bg-primary/25 selection:text-foreground;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    @apply font-display tracking-tight;
+  }
+}
+
+@layer components {
+  .aece-panel {
+    @apply bg-card border border-border rounded-xl;
+  }
+
+  .aece-panel-muted {
+    @apply bg-muted/40 border border-border rounded-xl;
+  }
+
+  .aece-hairline-grid {
+    @apply bg-card border border-border rounded-xl overflow-hidden divide-y divide-border;
+  }
+
+  .aece-label {
+    @apply text-[11px] font-medium uppercase tracking-[0.08em] text-muted-foreground;
+  }
+
+  .aece-input {
+    @apply w-full rounded-lg bg-background/80 border border-input px-3.5 py-2.5 text-sm text-foreground placeholder:text-muted-foreground/65 focus:outline-none focus:ring-2 focus:ring-primary/40 focus:border-primary/70 transition-all;
+  }
+
+  .aece-glass-surface {
+    @apply bg-[#0B101D]/85 backdrop-blur-2xl border border-white/10 rounded-2xl shadow-[0_28px_80px_-20px_rgba(0,0,0,0.85)];
+  }
+
+  .aece-glow-panel {
+    position: relative;
+    background: linear-gradient(180deg, rgba(13, 19, 34, 0.9) 0%, rgba(8, 12, 23, 0.94) 100%);
+    backdrop-filter: blur(24px);
+    border-radius: 1.25rem;
+    box-shadow:
+      0 28px 80px -20px rgba(0, 0, 0, 0.85),
+      0 0 60px -24px rgba(6, 182, 212, 0.25),
+      0 0 60px -24px rgba(139, 92, 246, 0.25);
+  }
+
+  .aece-glow-panel::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    padding: 1px;
+    border-radius: inherit;
+    background: linear-gradient(
+      135deg,
+      rgba(56, 189, 248, 0.55),
+      rgba(59, 130, 246, 0.22) 45%,
+      rgba(168, 85, 247, 0.55)
+    );
+    -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    pointer-events: none;
+  }
+
+  .aece-aurora-bg {
+    background:
+      radial-gradient(ellipse 65% 45% at 18% 22%, rgba(37, 99, 235, 0.22), transparent 65%),
+      radial-gradient(ellipse 55% 40% at 48% 58%, rgba(6, 182, 212, 0.16), transparent 65%),
+      radial-gradient(ellipse 55% 45% at 82% 28%, rgba(139, 92, 246, 0.18), transparent 65%),
+      radial-gradient(ellipse 50% 40% at 75% 85%, rgba(16, 185, 129, 0.1), transparent 65%);
+    animation: aece-aurora-shift 18s ease-in-out infinite alternate;
+  }
+
+  .aece-grid-bg {
+    background-image:
+      linear-gradient(to right, hsl(var(--border) / 0.32) 1px, transparent 1px),
+      linear-gradient(to bottom, hsl(var(--border) / 0.32) 1px, transparent 1px);
+    background-size: 40px 40px;
+  }
+
+  .aece-signal-flow {
+    animation: aece-dash-flow 3.2s linear infinite;
+  }
+
+  .aece-orbit-slow {
+    transform-origin: center;
+    animation: aece-spin-slow 32s linear infinite;
+  }
+
+  .aece-orbit-reverse {
+    transform-origin: center;
+    animation: aece-spin-reverse 24s linear infinite;
+  }
+
+  .aece-core-breathe {
+    animation: aece-breathe 4.5s ease-in-out infinite;
+  }
+}
+
+@keyframes aece-dash-flow {
+  to {
+    stroke-dashoffset: -36;
+  }
+}
+
+@keyframes aece-spin-slow {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes aece-spin-reverse {
+  to {
+    transform: rotate(-360deg);
+  }
+}
+
+@keyframes aece-breathe {
+  0%,
+  100% {
+    opacity: 0.72;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.04);
+  }
+}
+
+@keyframes aece-aurora-shift {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  100% {
+    transform: translate3d(-1.5%, 1.5%, 0) scale(1.03);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aece-signal-flow,
+  .aece-orbit-slow,
+  .aece-orbit-reverse,
+  .aece-core-breathe,
+  .aece-aurora-bg {
+    animation: none;
+  }
+}
+
+/* Precision thin scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: hsl(var(--border));
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: hsl(var(--muted-foreground) / 0.5);
+}
+
+@media print {
+  aside,
+  header,
+  .no-print {
+    display: none !important;
+  }
+  body,
+  main,
+  .aece-panel,
+  .aece-glow-panel,
+  .aece-panel-muted {
+    background: #ffffff !important;
+    color: #090d16 !important;
+    border-color: #d4d4d8 !important;
+    box-shadow: none !important;
+  }
+  .text-white,
+  .text-slate-200,
+  .text-slate-300,
+  .text-slate-400 {
+    color: #111827 !important;
+  }
+}
