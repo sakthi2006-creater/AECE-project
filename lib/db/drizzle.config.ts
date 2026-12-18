@@ -1,10 +1,10 @@
 import { defineConfig } from "drizzle-kit";
-import path from "path";
 
 export default defineConfig({
-  schema: "./src/schema/*.ts",
-  dialect: "sqlite",
+  schema: "./src/schema/index.ts",
+  out: "./migrations-pg",
+  dialect: "postgresql",
   dbCredentials: {
-    url: "sqlite.db",
+    url: process.env["DATABASE_URL"] ?? "postgresql://localhost:5432/aece",
   },
 });

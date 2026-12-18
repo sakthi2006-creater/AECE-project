@@ -1,11 +1,11 @@
-import { index, integer, real, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { pgTable, serial, integer, text, doublePrecision, boolean, timestamp, index } from "drizzle-orm/pg-core";
 import { projectsTable, usersTable, workspacesTable } from "./core";
 import { aiSystemsTable } from "./registry";
 
-export const simulationScenariosTable = sqliteTable(
+export const simulationScenariosTable = pgTable(
   "simulation_scenarios",
   {
-    id: integer("id").primaryKey({ autoIncrement: true }),
+    id: serial("id").primaryKey(),
     workspaceId: integer("workspace_id")
       .notNull()
       .references(() => workspacesTable.id, { onDelete: "cascade" }),
@@ -25,16 +25,16 @@ export const simulationScenariosTable = sqliteTable(
     createdByUserId: integer("created_by_user_id")
       .notNull()
       .references(() => usersTable.id),
-    createdAt: integer("created_at", { mode: "timestamp" }).notNull().$defaultFn(() => new Date()),
-    updatedAt: integer("updated_at", { mode: "timestamp" }).notNull().$defaultFn(() => new Date()),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [index("idx_sim_scenarios_workspace").on(table.workspaceId)],
 );
 
-export const simulationRunsTable = sqliteTable(
+export const simulationRunsTable = pgTable(
   "simulation_runs",
   {
-    id: integer("id").primaryKey({ autoIncrement: true }),
+    id: serial("id").primaryKey(),
     workspaceId: integer("workspace_id")
       .notNull()
       .references(() => workspacesTable.id, { onDelete: "cascade" }),
@@ -47,16 +47,16 @@ export const simulationRunsTable = sqliteTable(
     initiatedByUserId: integer("initiated_by_user_id")
       .notNull()
       .references(() => usersTable.id),
-    startedAt: integer("started_at", { mode: "timestamp" }).notNull().$defaultFn(() => new Date()),
-    completedAt: integer("completed_at", { mode: "timestamp" }).notNull().$defaultFn(() => new Date()),
+    startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
+    completedAt: timestamp("completed_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [index("idx_sim_runs_scenario").on(table.workspaceId, table.scenarioId)],
 );
 
-export const simulationResultsTable = sqliteTable(
+export const simulationResultsTable = pgTable(
   "simulation_results",
   {
-    id: integer("id").primaryKey({ autoIncrement: true }),
+    id: serial("id").primaryKey(),
     runId: integer("run_id")
       .notNull()
       .references(() => simulationRunsTable.id, { onDelete: "cascade" }),
@@ -66,22 +66,22 @@ export const simulationResultsTable = sqliteTable(
     variantKey: text("variant_key").notNull(),
     variantLabel: text("variant_label").notNull(),
     verdict: text("verdict").notNull(),
-    compositeScore: real("composite_score").notNull(),
-    conflictSpread: real("conflict_spread").notNull(),
+    compositeScore: doublePrecision("composite_score").notNull(),
+    conflictSpread: doublePrecision("conflict_spread").notNull(),
     frameworkResultsJson: text("framework_results_json").notNull(),
     perspectivesJson: text("perspectives_json").notNull(),
     outcomeDiffJson: text("outcome_diff_json").notNull(),
     warningsJson: text("warnings_json").notNull().default("[]"),
     limitationsJson: text("limitations_json").notNull().default("[]"),
-    createdAt: integer("created_at", { mode: "timestamp" }).notNull().$defaultFn(() => new Date()),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [index("idx_sim_results_run").on(table.runId)],
 );
 
-export const simulationRunEventsTable = sqliteTable(
+export const simulationRunEventsTable = pgTable(
   "simulation_run_events",
   {
-    id: integer("id").primaryKey({ autoIncrement: true }),
+    id: serial("id").primaryKey(),
     runId: integer("run_id")
       .notNull()
       .references(() => simulationRunsTable.id, { onDelete: "cascade" }),
@@ -92,15 +92,15 @@ export const simulationRunEventsTable = sqliteTable(
     stageName: text("stage_name").notNull(),
     status: text("status").notNull(),
     detail: text("detail").notNull(),
-    createdAt: integer("created_at", { mode: "timestamp" }).notNull().$defaultFn(() => new Date()),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [index("idx_sim_events_run").on(table.runId)],
 );
 
-export const researchExperimentsTable = sqliteTable(
+export const researchExperimentsTable = pgTable(
   "research_experiments",
   {
-    id: integer("id").primaryKey({ autoIncrement: true }),
+    id: serial("id").primaryKey(),
     workspaceId: integer("workspace_id")
       .notNull()
       .references(() => workspacesTable.id, { onDelete: "cascade" }),
@@ -118,16 +118,16 @@ export const researchExperimentsTable = sqliteTable(
     createdByUserId: integer("created_by_user_id")
       .notNull()
       .references(() => usersTable.id),
-    createdAt: integer("created_at", { mode: "timestamp" }).notNull().$defaultFn(() => new Date()),
-    updatedAt: integer("updated_at", { mode: "timestamp" }).notNull().$defaultFn(() => new Date()),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [index("idx_research_exp_workspace").on(table.workspaceId)],
 );
 
-export const experimentRunsTable = sqliteTable(
+export const experimentRunsTable = pgTable(
   "experiment_runs",
   {
-    id: integer("id").primaryKey({ autoIncrement: true }),
+    id: serial("id").primaryKey(),
     workspaceId: integer("workspace_id")
       .notNull()
       .references(() => workspacesTable.id, { onDelete: "cascade" }),
@@ -143,16 +143,16 @@ export const experimentRunsTable = sqliteTable(
     initiatedByUserId: integer("initiated_by_user_id")
       .notNull()
       .references(() => usersTable.id),
-    startedAt: integer("started_at", { mode: "timestamp" }).notNull().$defaultFn(() => new Date()),
-    completedAt: integer("completed_at", { mode: "timestamp" }).notNull().$defaultFn(() => new Date()),
+    startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
+    completedAt: timestamp("completed_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [index("idx_exp_runs_experiment").on(table.workspaceId, table.experimentId)],
 );
 
-export const experimentCasesTable = sqliteTable(
+export const experimentCasesTable = pgTable(
   "experiment_cases",
   {
-    id: integer("id").primaryKey({ autoIncrement: true }),
+    id: serial("id").primaryKey(),
     runId: integer("run_id")
       .notNull()
       .references(() => experimentRunsTable.id, { onDelete: "cascade" }),
@@ -164,15 +164,15 @@ export const experimentCasesTable = sqliteTable(
     caseLabel: text("case_label").notNull(),
     inputJson: text("input_json").notNull(),
     weightsJson: text("weights_json").notNull(),
-    createdAt: integer("created_at", { mode: "timestamp" }).notNull().$defaultFn(() => new Date()),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [index("idx_exp_cases_run").on(table.runId)],
 );
 
-export const experimentResultsTable = sqliteTable(
+export const experimentResultsTable = pgTable(
   "experiment_results",
   {
-    id: integer("id").primaryKey({ autoIncrement: true }),
+    id: serial("id").primaryKey(),
     runId: integer("run_id")
       .notNull()
       .references(() => experimentRunsTable.id, { onDelete: "cascade" }),
@@ -183,18 +183,16 @@ export const experimentResultsTable = sqliteTable(
       .notNull()
       .references(() => workspacesTable.id, { onDelete: "cascade" }),
     verdict: text("verdict").notNull(),
-    compositeScore: real("composite_score").notNull(),
-    conflictSpread: real("conflict_spread").notNull(),
-    evidenceCoveragePct: real("evidence_coverage_pct").notNull(),
+    compositeScore: doublePrecision("composite_score").notNull(),
+    conflictSpread: doublePrecision("conflict_spread").notNull(),
+    evidenceCoveragePct: doublePrecision("evidence_coverage_pct").notNull(),
     confidenceLevel: text("confidence_level").notNull(),
-    requiresHumanReview: integer("requires_human_review", { mode: "boolean" })
-      .notNull()
-      .default(true),
+    requiresHumanReview: boolean("requires_human_review").notNull().default(true),
     frameworkOutcomesJson: text("framework_outcomes_json").notNull(),
     missingEvidenceJson: text("missing_evidence_json").notNull(),
     uncertaintyNote: text("uncertainty_note").notNull(),
     baselineDeltaJson: text("baseline_delta_json").notNull(),
-    createdAt: integer("created_at", { mode: "timestamp" }).notNull().$defaultFn(() => new Date()),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [index("idx_exp_results_run").on(table.runId)],
 );

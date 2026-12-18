@@ -38,7 +38,7 @@ export function createV1SystemRouter(
               averageScore: 0,
             }),
         healthService.getAIProviderStatus(),
-        Promise.resolve(healthService.getDatabaseHealth()),
+        healthService.getDatabaseHealth(),
       ]);
 
       sendSuccess(req, res, {

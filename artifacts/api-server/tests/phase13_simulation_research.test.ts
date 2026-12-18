@@ -9,7 +9,7 @@ import { createDatabaseConnection, runAdditiveMigrations } from "@workspace/db";
 import type { AppConfig } from "../src/config/env.js";
 import { createApp } from "../src/app.js";
 
-function makeTestConfig(): AppConfig {
+function makeTestConfig(pgliteDataDir: string): AppConfig {
   return {
     nodeEnv: "test",
     isProduction: false,
@@ -17,6 +17,10 @@ function makeTestConfig(): AppConfig {
     logLevel: "silent",
     corsOrigins: ["http://localhost:5173"],
     requestBodyLimit: "1mb",
+    database: {
+      pgliteDataDir,
+      pgPoolMax: 5,
+    },
     ai: {
       provider: "ollama",
       ollamaBaseUrl: "http://127.0.0.1:11434",
@@ -28,21 +32,6 @@ function makeTestConfig(): AppConfig {
   };
 }
 
-function makeTempDbFile() {
-  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "aece-phase13-test-"));
-  const dbPath = path.join(tempDir, "phase13.sqlite");
-  const conn = createDatabaseConnection(dbPath);
-  const mig = runAdditiveMigrations(conn.sqlite);
-  return {
-    dbPath,
-    conn,
-    mig,
-    cleanup: () => {
-      fs.rmSync(tempDir, { recursive: true, force: true });
-    },
-  };
-}
-
 function extractCookieHeader(res: Response): string {
   const raw = res.headers.get("set-cookie");
   assert.ok(raw, "Expected set-cookie header");
@@ -50,16 +39,21 @@ function extractCookieHeader(res: Response): string {
 }
 
 test("phase 13: deterministic simulation and research experiment engines, persistence, RBAC & audit trail", async () => {
-  const { dbPath, conn, mig, cleanup } = makeTempDbFile();
-  assert.ok(mig.applied.includes("0004_phase13_simulation_research_engines.sql"));
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "aece-phase13-pg-"));
+  const pgliteDir = path.join(tempDir, "pgdata");
+
+  const conn1 = await createDatabaseConnection({ nodeEnv: "test", pgliteDataDir: pgliteDir });
+  const mig = await runAdditiveMigrations(conn1);
+  assert.ok(mig.applied.includes("0004_pg_simulation_research_engines.sql"));
 
   const app1 = createApp({
-    config: makeTestConfig(),
-    database: conn,
+    config: makeTestConfig(pgliteDir),
+    database: conn1,
     aiFetch: async () => {
       throw new TypeError("ECONNREFUSED");
     },
     enableHttpLogging: false,
+    serveFrontend: false,
   });
 
   const server1 = http.createServer(app1);
@@ -75,7 +69,6 @@ test("phase 13: deterministic simulation and research experiment engines, persis
     const port1 = (server1.address() as AddressInfo).port;
     const baseUrl1 = `http://127.0.0.1:${port1}`;
 
-    // 1. Setup owner
     const setupRes = await fetch(`${baseUrl1}/api/v1/auth/setup`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -91,7 +84,6 @@ test("phase 13: deterministic simulation and research experiment engines, persis
     const setupJson = (await setupRes.json()) as { data: { activeWorkspaceId: number } };
     wsId = setupJson.data.activeWorkspaceId;
 
-    // 2. Register isolated user + viewer
     const otherRes = await fetch(`${baseUrl1}/api/v1/auth/register`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -113,19 +105,18 @@ test("phase 13: deterministic simulation and research experiment engines, persis
       }),
     });
     const viewerCookie = extractCookieHeader(viewerReg);
-    const viewerJson = (await viewerReg.json()) as { data: { user: { id: number } } };
-    conn.sqlite
-      .prepare(
-        "INSERT INTO workspace_members (workspace_id, user_id, role, created_at) VALUES (?, ?, 'viewer', ?)",
-      )
-      .run(wsId, viewerJson.data.user.id, Date.now());
+    const addViewerRes = await fetch(`${baseUrl1}/api/v1/workspaces/${wsId}/members`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: ownerCookie },
+      body: JSON.stringify({ email: "p13-viewer@aece.local", role: "viewer" }),
+    });
+    assert.equal(addViewerRes.status, 201);
 
-    // 3. Invalid simulation config rejected (400)
     const badSim = await fetch(`${baseUrl1}/api/v1/simulations`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: ownerCookie },
       body: JSON.stringify({
-        name: "X", // too short
+        name: "X",
         description: "short",
         decisionContext: "",
         stakeholders: [],
@@ -133,7 +124,6 @@ test("phase 13: deterministic simulation and research experiment engines, persis
     });
     assert.equal(badSim.status, 400);
 
-    // 4. Create valid simulation scenario with variation & multiple perspectives
     const simRes = await fetch(`${baseUrl1}/api/v1/simulations`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: ownerCookie },
@@ -165,14 +155,12 @@ test("phase 13: deterministic simulation and research experiment engines, persis
     const simJson = (await simRes.json()) as { data: { id: number } };
     simId = simJson.data.id;
 
-    // 5. Viewer cannot execute simulation (403)
     const viewerExecSim = await fetch(`${baseUrl1}/api/v1/simulations/${simId}/execute`, {
       method: "POST",
       headers: { Cookie: viewerCookie, "x-workspace-id": String(wsId) },
     });
     assert.equal(viewerExecSim.status, 403);
 
-    // 6. Execute simulation twice -> identical deterministic results
     const exec1 = await fetch(`${baseUrl1}/api/v1/simulations/${simId}/execute`, {
       method: "POST",
       headers: { Cookie: ownerCookie },
@@ -204,15 +192,13 @@ test("phase 13: deterministic simulation and research experiment engines, persis
     assert.equal(r1Base.compositeScore, r2Base.compositeScore);
     assert.equal(r1Base.verdict, r2Base.verdict);
     assert.equal(r1Base.perspectives.length, 4);
-    assert.ok(r1Var.compositeScore > r1Base.compositeScore, "Adding safeguards + evidence should improve score vs baseline");
+    assert.ok(r1Var.compositeScore > r1Base.compositeScore);
 
-    // 7. Cross-workspace user blocked on simulation results (403)
     const crossSim = await fetch(`${baseUrl1}/api/v1/simulations/${simId}/results`, {
       headers: { Cookie: otherCookie, "x-workspace-id": String(wsId) },
     });
     assert.equal(crossSim.status, 403);
 
-    // 8. Create Research Project & Experiment
     const projRes = await fetch(`${baseUrl1}/api/v1/projects`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: ownerCookie },
@@ -220,7 +206,6 @@ test("phase 13: deterministic simulation and research experiment engines, persis
     });
     const projJson = (await projRes.json()) as { data: { id: number } };
 
-    // Invalid experiment rejected (400)
     const badExp = await fetch(`${baseUrl1}/api/v1/experiments`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: ownerCookie },
@@ -279,14 +264,12 @@ test("phase 13: deterministic simulation and research experiment engines, persis
     const expJson = (await expRes.json()) as { data: { id: number } };
     expId = expJson.data.id;
 
-    // 9. Viewer cannot execute experiment (403)
     const viewerExecExp = await fetch(`${baseUrl1}/api/v1/experiments/${expId}/execute`, {
       method: "POST",
       headers: { Cookie: viewerCookie, "x-workspace-id": String(wsId) },
     });
     assert.equal(viewerExecExp.status, 403);
 
-    // 10. Execute experiment twice -> identical repeatabilityHash
     const expExec1 = await fetch(`${baseUrl1}/api/v1/experiments/${expId}/execute`, {
       method: "POST",
       headers: { Cookie: ownerCookie },
@@ -306,7 +289,6 @@ test("phase 13: deterministic simulation and research experiment engines, persis
     const expExec2Json = (await expExec2.json()) as typeof expExec1Json;
     assert.equal(expExec2Json.data.runs[0].repeatabilityHash, firstExpHash);
 
-    // 11. Audit trail contains simulation and experiment events
     const auditRes = await fetch(`${baseUrl1}/api/v1/audit`, {
       headers: { Cookie: ownerCookie },
     });
@@ -320,18 +302,18 @@ test("phase 13: deterministic simulation and research experiment engines, persis
     assert.ok(types.includes("EXPERIMENT_EXECUTED"));
   } finally {
     await new Promise<void>((resolve) => server1.close(() => resolve()));
-    conn.close();
+    await conn1.close();
   }
 
-  // 12. Verify persistence across server restart
-  const conn2 = createDatabaseConnection(dbPath);
+  const conn2 = await createDatabaseConnection({ nodeEnv: "test", pgliteDataDir: pgliteDir });
   const app2 = createApp({
-    config: makeTestConfig(),
+    config: makeTestConfig(pgliteDir),
     database: conn2,
     aiFetch: async () => {
       throw new TypeError("ECONNREFUSED");
     },
     enableHttpLogging: false,
+    serveFrontend: false,
   });
   const server2 = http.createServer(app2);
   await new Promise<void>((resolve) => server2.listen(0, "127.0.0.1", () => resolve()));
@@ -358,7 +340,7 @@ test("phase 13: deterministic simulation and research experiment engines, persis
     assert.equal(expResultsJson.data.runs[0].repeatabilityHash, firstExpHash);
   } finally {
     await new Promise<void>((resolve) => server2.close(() => resolve()));
-    conn2.close();
-    cleanup();
+    await conn2.close();
+    fs.rmSync(tempDir, { recursive: true, force: true });
   }
 });

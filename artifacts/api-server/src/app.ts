@@ -3,12 +3,7 @@ import path from "node:path";
 import express, { type Express } from "express";
 import cookieParser from "cookie-parser";
 import pinoHttp from "pino-http";
-import {
-  db as defaultDb,
-  sqliteConnection as defaultSqlite,
-  activeDbPath as defaultDbPath,
-  type DatabaseConnection,
-} from "@workspace/db";
+import type { DatabaseConnection } from "@workspace/db";
 import { loadConfig, type AppConfig } from "./config/env.js";
 import { logger } from "./lib/logger.js";
 import { requestContext } from "./middlewares/requestContext.js";
@@ -39,7 +34,7 @@ import { createApiRouter } from "./routes/index.js";
 
 export interface CreateAppOptions {
   config?: AppConfig;
-  database?: Pick<DatabaseConnection, "db" | "sqlite" | "dbPath">;
+  database: Pick<DatabaseConnection, "db" | "executor" | "driver" | "targetLabel">;
   aiFetch?: FetchLike;
   enableHttpLogging?: boolean;
   frontendDistDir?: string;
@@ -76,13 +71,9 @@ export function resolveFrontendDistDir(overrideDir?: string): string | null {
   return null;
 }
 
-export function createApp(options: CreateAppOptions = {}): Express {
+export function createApp(options: CreateAppOptions): Express {
   const config = options.config ?? loadConfig();
-  const database = options.database ?? {
-    db: defaultDb,
-    sqlite: defaultSqlite,
-    dbPath: defaultDbPath,
-  };
+  const database = options.database;
 
   const aiRegistry = new AIProviderRegistry(config.ai, options.aiFetch);
   const decisionsRepo = new DecisionsRepository(database.db);

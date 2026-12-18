@@ -64,6 +64,8 @@ Thumbs.db
 
 # Databases & Backups
 backups/
+pglite-data/
+lib/db/pglite-data/
 *.db
 *.db-shm
 *.db-wal

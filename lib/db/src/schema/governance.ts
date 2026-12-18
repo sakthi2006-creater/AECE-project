@@ -1,14 +1,14 @@
-import { sqliteTable, integer, text, index } from "drizzle-orm/sqlite-core";
+import { pgTable, serial, integer, text, timestamp, index } from "drizzle-orm/pg-core";
 import { usersTable, workspacesTable } from "./core";
 
 /**
  * Append-only audit events table.
- * Enforced both at the repository layer (no update/delete methods) and via SQLite triggers.
+ * Enforced both at the repository layer (no update/delete methods) and via PostgreSQL triggers.
  */
-export const auditEventsTable = sqliteTable(
+export const auditEventsTable = pgTable(
   "audit_events",
   {
-    id: integer("id").primaryKey({ autoIncrement: true }),
+    id: serial("id").primaryKey(),
     workspaceId: integer("workspace_id").references(() => workspacesTable.id, {
       onDelete: "set null",
     }),
@@ -22,7 +22,7 @@ export const auditEventsTable = sqliteTable(
     metadataJson: text("metadata_json").notNull().default("{}"),
     prevHash: text("prev_hash"),
     eventHash: text("event_hash"),
-    createdAt: integer("created_at", { mode: "timestamp" }).notNull().$defaultFn(() => new Date()),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
     index("idx_audit_events_workspace").on(table.workspaceId),

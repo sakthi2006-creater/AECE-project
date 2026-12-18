@@ -54,8 +54,8 @@ export class AuditRepository {
     const normalizedCreatedAt = new Date(createdAtMs);
     const wsId = input.workspaceId ?? null;
 
-    const saved = this.db.transaction((tx) => {
-      const prevRows = tx
+    const saved = await this.db.transaction(async (tx) => {
+      const prevRows = await tx
         .select({ eventHash: auditEventsTable.eventHash })
         .from(auditEventsTable)
         .where(
@@ -64,8 +64,7 @@ export class AuditRepository {
             : isNull(auditEventsTable.workspaceId),
         )
         .orderBy(desc(auditEventsTable.id))
-        .limit(1)
-        .all();
+        .limit(1);
 
       const prevHash = prevRows[0]?.eventHash ?? "GENESIS";
       const eventHash = computeEventHash({
@@ -80,7 +79,7 @@ export class AuditRepository {
         createdAtMs,
       });
 
-      const [row] = tx
+      const [row] = await tx
         .insert(auditEventsTable)
         .values({
           workspaceId: wsId,
@@ -94,8 +93,7 @@ export class AuditRepository {
           eventHash,
           createdAt: normalizedCreatedAt,
         })
-        .returning()
-        .all();
+        .returning();
 
       return row;
     });

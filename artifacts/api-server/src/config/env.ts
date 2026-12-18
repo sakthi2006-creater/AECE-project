@@ -1,4 +1,5 @@
 import { z } from "@workspace/api-zod";
+import { isValidPostgresUrl } from "@workspace/db";
 
 const booleanStringSchema = z
   .enum(["true", "false", "1", "0"])
@@ -12,7 +13,9 @@ const rawEnvSchema = z.object({
   CORS_ORIGIN: z.string().optional(),
   RENDER_EXTERNAL_URL: z.string().optional(),
   REQUEST_BODY_LIMIT: z.string().min(2).default("1mb"),
-  SQLITE_DB_PATH: z.string().optional(),
+  DATABASE_URL: z.string().optional(),
+  PGLITE_DATA_DIR: z.string().optional(),
+  PG_POOL_MAX: z.coerce.number().int().min(1).max(20).default(5),
   AI_PROVIDER: z.enum(["ollama", "disabled", "openai"]).default("ollama"),
   OLLAMA_BASE_URL: z.string().url().default("http://127.0.0.1:11434"),
   OLLAMA_MODEL: z.string().min(1).default("llama3.2"),
@@ -29,7 +32,11 @@ export interface AppConfig {
   logLevel: "fatal" | "error" | "warn" | "info" | "debug" | "trace" | "silent";
   corsOrigins: string[];
   requestBodyLimit: string;
-  sqliteDbPath?: string;
+  database: {
+    databaseUrl?: string;
+    pgliteDataDir?: string;
+    pgPoolMax: number;
+  };
   ai: {
     provider: "ollama" | "disabled" | "openai";
     ollamaBaseUrl: string;
@@ -99,6 +106,19 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     }
   }
 
+  const databaseUrl = data.DATABASE_URL?.trim() || undefined;
+  if (isProduction) {
+    if (!databaseUrl || !isValidPostgresUrl(databaseUrl)) {
+      throw new ConfigurationError(
+        "DATABASE_URL must be a valid PostgreSQL connection string (postgres:// or postgresql://) in production.",
+      );
+    }
+  } else if (databaseUrl && !isValidPostgresUrl(databaseUrl)) {
+    throw new ConfigurationError(
+      "DATABASE_URL must be a valid PostgreSQL connection string (postgres:// or postgresql://).",
+    );
+  }
+
   if (data.AI_PROVIDER === "openai" && !data.CLOUD_AI_ENABLED) {
     throw new ConfigurationError("CLOUD_AI_ENABLED=true is required when AI_PROVIDER=openai.");
   }
@@ -116,7 +136,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     logLevel: data.LOG_LEVEL,
     corsOrigins,
     requestBodyLimit: data.REQUEST_BODY_LIMIT,
-    sqliteDbPath: data.SQLITE_DB_PATH?.trim() || undefined,
+    database: {
+      databaseUrl,
+      pgliteDataDir: data.PGLITE_DATA_DIR?.trim() || undefined,
+      pgPoolMax: data.PG_POOL_MAX,
+    },
     ai: {
       provider: data.AI_PROVIDER,
       ollamaBaseUrl: data.OLLAMA_BASE_URL.replace(/\/+$/, ""),

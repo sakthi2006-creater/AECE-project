@@ -1,11 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
 import http from "node:http";
-import os from "node:os";
-import path from "node:path";
 import type { AddressInfo } from "node:net";
-import { createDatabaseConnection, runAdditiveMigrations } from "@workspace/db";
+import {
+  createDatabaseConnection,
+  runAdditiveMigrations,
+  workspaceMembersTable,
+} from "@workspace/db";
 import type { AppConfig } from "../src/config/env.js";
 import { createApp } from "../src/app.js";
 import { evaluateCognitionDeterministic } from "../src/services/cognition-engine.js";
@@ -20,6 +21,10 @@ function makeTestConfig(): AppConfig {
     logLevel: "silent",
     corsOrigins: ["http://localhost:5173"],
     requestBodyLimit: "1mb",
+    database: {
+      pgliteDataDir: ":memory:",
+      pgPoolMax: 5,
+    },
     ai: {
       provider: "ollama",
       ollamaBaseUrl: "http://127.0.0.1:11434",
@@ -31,16 +36,16 @@ function makeTestConfig(): AppConfig {
   };
 }
 
-function makeTempDb() {
-  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "aece-audit-test-"));
-  const dbPath = path.join(tempDir, "audit.sqlite");
-  const conn = createDatabaseConnection(dbPath);
-  runAdditiveMigrations(conn.sqlite);
+async function makeTempDb() {
+  const conn = await createDatabaseConnection({
+    nodeEnv: "test",
+    pgliteDataDir: ":memory:",
+  });
+  await runAdditiveMigrations(conn);
   return {
     conn,
-    cleanup: () => {
-      conn.close();
-      fs.rmSync(tempDir, { recursive: true, force: true });
+    cleanup: async () => {
+      await conn.close();
     },
   };
 }
@@ -140,7 +145,7 @@ test("cognition engine: independent 5 frameworks, conflict preservation, abstent
 });
 
 test("governance RBAC & audit trail: unauthorized/viewer blocked, authorized override & weights audited", async () => {
-  const { conn, cleanup } = makeTempDb();
+  const { conn, cleanup } = await makeTempDb();
   const decisionsRepo = new DecisionsRepository(conn.db);
   const seededDecision = await decisionsRepo.create({
     scenario: "Flagged hiring screening threshold",
@@ -158,6 +163,7 @@ test("governance RBAC & audit trail: unauthorized/viewer blocked, authorized ove
       throw new TypeError("ECONNREFUSED");
     },
     enableHttpLogging: false,
+    serveFrontend: false,
   });
 
   const server = http.createServer(app);
@@ -222,11 +228,11 @@ test("governance RBAC & audit trail: unauthorized/viewer blocked, authorized ove
     const viewerCookie = extractCookieHeader(viewerReg);
     const viewerJson = (await viewerReg.json()) as { data: { user: { id: number } } };
 
-    conn.sqlite
-      .prepare(
-        "INSERT INTO workspace_members (workspace_id, user_id, role, created_at) VALUES (?, ?, 'viewer', ?)",
-      )
-      .run(wsId, viewerJson.data.user.id, Date.now());
+    await conn.db.insert(workspaceMembersTable).values({
+      workspaceId: wsId,
+      userId: viewerJson.data.user.id,
+      role: "viewer",
+    });
 
     // 4. Viewer is denied override (403 INSUFFICIENT_ROLE)
     const viewerOverride = await fetch(`${baseUrl}/api/v1/governance/override`, {
@@ -304,6 +310,6 @@ test("governance RBAC & audit trail: unauthorized/viewer blocked, authorized ove
     assert.ok(types.includes("WEIGHTS_UPDATED"));
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
-    cleanup();
+    await cleanup();
   }
 });

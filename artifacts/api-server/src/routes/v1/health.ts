@@ -23,14 +23,19 @@ export function createV1HealthRouter(healthService: HealthService): IRouter {
     }
   });
 
-  router.get("/db", (req, res) => {
-    const dbHealth = healthService.getDatabaseHealth();
-    const statusCode = dbHealth.connected && dbHealth.integrityOk ? 200 : 503;
-    res.status(statusCode).json({
-      ok: dbHealth.connected && dbHealth.integrityOk,
-      data: dbHealth,
-      meta: buildResponseMeta(req),
-    });
+  router.get("/db", async (req, res, next) => {
+    try {
+      const dbHealth = await healthService.getDatabaseHealth();
+      const ok = dbHealth.connected && dbHealth.migrationsOk && dbHealth.integrityOk;
+      const statusCode = ok ? 200 : 503;
+      res.status(statusCode).json({
+        ok,
+        data: dbHealth,
+        meta: buildResponseMeta(req),
+      });
+    } catch (err) {
+      next(err);
+    }
   });
 
   router.get("/ai", async (req, res, next) => {

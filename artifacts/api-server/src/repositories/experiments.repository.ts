@@ -185,8 +185,8 @@ export class ExperimentsRepository {
     const started = new Date(params.execution.executedAt);
     const completed = new Date();
 
-    return this.db.transaction((tx) => {
-      const [run] = tx
+    return this.db.transaction(async (tx) => {
+      const [run] = await tx
         .insert(experimentRunsTable)
         .values({
           workspaceId: params.workspaceId,
@@ -201,11 +201,10 @@ export class ExperimentsRepository {
           startedAt: started,
           completedAt: completed,
         })
-        .returning()
-        .all();
+        .returning();
 
       for (const c of params.execution.cases) {
-        const [savedCase] = tx
+        const [savedCase] = await tx
           .insert(experimentCasesTable)
           .values({
             runId: run.id,
@@ -217,27 +216,24 @@ export class ExperimentsRepository {
             weightsJson: JSON.stringify(c.weights),
             createdAt: completed,
           })
-          .returning()
-          .all();
+          .returning();
 
-        tx.insert(experimentResultsTable)
-          .values({
-            runId: run.id,
-            caseId: savedCase.id,
-            workspaceId: params.workspaceId,
-            verdict: c.verdict,
-            compositeScore: c.compositeScore,
-            conflictSpread: c.conflictSpread,
-            evidenceCoveragePct: c.evidenceCoveragePct,
-            confidenceLevel: c.confidenceLevel,
-            requiresHumanReview: c.requiresHumanReview,
-            frameworkOutcomesJson: JSON.stringify(c.frameworkOutcomes),
-            missingEvidenceJson: JSON.stringify(c.missingEvidence),
-            uncertaintyNote: c.uncertaintyNote,
-            baselineDeltaJson: JSON.stringify(c.baselineDelta),
-            createdAt: completed,
-          })
-          .run();
+        await tx.insert(experimentResultsTable).values({
+          runId: run.id,
+          caseId: savedCase.id,
+          workspaceId: params.workspaceId,
+          verdict: c.verdict,
+          compositeScore: c.compositeScore,
+          conflictSpread: c.conflictSpread,
+          evidenceCoveragePct: c.evidenceCoveragePct,
+          confidenceLevel: c.confidenceLevel,
+          requiresHumanReview: c.requiresHumanReview,
+          frameworkOutcomesJson: JSON.stringify(c.frameworkOutcomes),
+          missingEvidenceJson: JSON.stringify(c.missingEvidence),
+          uncertaintyNote: c.uncertaintyNote,
+          baselineDeltaJson: JSON.stringify(c.baselineDelta),
+          createdAt: completed,
+        });
       }
 
       return run;

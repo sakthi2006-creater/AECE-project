@@ -51,8 +51,8 @@ export class WorkspacesRepository {
     description?: string | null;
     userId: number;
   }) {
-    return this.db.transaction((tx) => {
-      const [ws] = tx
+    return this.db.transaction(async (tx) => {
+      const [ws] = await tx
         .insert(workspacesTable)
         .values({
           name: params.name.trim(),
@@ -60,16 +60,13 @@ export class WorkspacesRepository {
           description: params.description ?? null,
           createdByUserId: params.userId,
         })
-        .returning()
-        .all();
+        .returning();
 
-      tx.insert(workspaceMembersTable)
-        .values({
-          workspaceId: ws.id,
-          userId: params.userId,
-          role: "owner",
-        })
-        .run();
+      await tx.insert(workspaceMembersTable).values({
+        workspaceId: ws.id,
+        userId: params.userId,
+        role: "owner",
+      });
 
       return {
         id: ws.id,

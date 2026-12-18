@@ -6,37 +6,18 @@ import { rm, readFile } from "fs/promises";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-// server deps to bundle to reduce openat(2) syscalls
-// which helps cold start times without risking some
-// packages that are not bundle compatible
+// Keep pg (and optional pg-native) and @electric-sql/pglite external so native/WASM assets resolve cleanly at runtime.
 const allowlist = [
-  "@google/generative-ai",
-  "axios",
-  "connect-pg-simple",
   "cors",
   "date-fns",
   "drizzle-orm",
   "drizzle-zod",
   "express",
-  "express-rate-limit",
-  "express-session",
-  "jsonwebtoken",
-  "memorystore",
-  "multer",
-  "nanoid",
-  "nodemailer",
   "openai",
-  "passport",
-  "passport-local",
-  "pg",
   "pino",
   "pino-http",
-  "stripe",
-  "uuid",
   "ws",
-  "xlsx",
   "zod",
-  "zod-validation-error",
 ];
 
 async function buildAll() {
@@ -66,7 +47,7 @@ async function buildAll() {
       "process.env.NODE_ENV": '"production"',
     },
     minify: true,
-    external: [...externals, "better-sqlite3"],
+    external: [...externals, "pg", "pg-native", "@electric-sql/pglite", "better-sqlite3"],
     logLevel: "info",
   });
 }

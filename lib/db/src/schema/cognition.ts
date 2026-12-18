@@ -1,12 +1,12 @@
-import { sqliteTable, integer, text, real, index } from "drizzle-orm/sqlite-core";
+import { pgTable, serial, integer, text, doublePrecision, boolean, timestamp, index } from "drizzle-orm/pg-core";
 import { projectsTable, usersTable, workspacesTable } from "./core";
 import { aiSystemsTable } from "./registry";
 import { decisionsTable } from "./decisions";
 
-export const analysesTable = sqliteTable(
+export const analysesTable = pgTable(
   "analyses",
   {
-    id: integer("id").primaryKey({ autoIncrement: true }),
+    id: serial("id").primaryKey(),
     workspaceId: integer("workspace_id")
       .notNull()
       .references(() => workspacesTable.id, { onDelete: "cascade" }),
@@ -30,17 +30,15 @@ export const analysesTable = sqliteTable(
     additionalContext: text("additional_context"),
     status: text("status").notNull().default("completed"),
     verdict: text("verdict").notNull(),
-    compositeScore: real("composite_score").notNull(),
+    compositeScore: doublePrecision("composite_score").notNull(),
     evaluationMethod: text("evaluation_method").notNull().default("rule-based"),
     assessmentVersion: text("assessment_version").notNull().default("aece-2.0-rules-v1"),
     confidenceLevel: text("confidence_level").notNull().default("moderate"),
     uncertaintyNotes: text("uncertainty_notes").notNull(),
-    requiresHumanReview: integer("requires_human_review", { mode: "boolean" })
-      .notNull()
-      .default(false),
+    requiresHumanReview: boolean("requires_human_review").notNull().default(false),
     criticalAlertsJson: text("critical_alerts_json").notNull().default("[]"),
     unresolvedConflictsJson: text("unresolved_conflicts_json").notNull().default("[]"),
-    conflictSpread: real("conflict_spread"),
+    conflictSpread: doublePrecision("conflict_spread"),
     scoringMethodNote: text("scoring_method_note"),
     optionalLocalAiNote: text("optional_local_ai_note"),
     reviewStatus: text("review_status").notNull().default("PENDING"),
@@ -49,11 +47,11 @@ export const analysesTable = sqliteTable(
     reviewedByUserId: integer("reviewed_by_user_id").references(() => usersTable.id, {
       onDelete: "set null",
     }),
-    reviewedAt: integer("reviewed_at", { mode: "timestamp" }),
+    reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
     createdByUserId: integer("created_by_user_id")
       .notNull()
       .references(() => usersTable.id),
-    createdAt: integer("created_at", { mode: "timestamp" }).notNull().$defaultFn(() => new Date()),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
     index("idx_analyses_workspace").on(table.workspaceId),
@@ -61,10 +59,10 @@ export const analysesTable = sqliteTable(
   ],
 );
 
-export const analysisRunsTable = sqliteTable(
+export const analysisRunsTable = pgTable(
   "analysis_runs",
   {
-    id: integer("id").primaryKey({ autoIncrement: true }),
+    id: serial("id").primaryKey(),
     analysisId: integer("analysis_id")
       .notNull()
       .references(() => analysesTable.id, { onDelete: "cascade" }),
@@ -74,15 +72,15 @@ export const analysisRunsTable = sqliteTable(
     durationMs: integer("duration_ms").notNull().default(0),
     status: text("status").notNull().default("completed"),
     errorMessage: text("error_message"),
-    createdAt: integer("created_at", { mode: "timestamp" }).notNull().$defaultFn(() => new Date()),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [index("idx_analysis_runs_analysis").on(table.analysisId)],
 );
 
-export const stakeholdersTable = sqliteTable(
+export const stakeholdersTable = pgTable(
   "stakeholders",
   {
-    id: integer("id").primaryKey({ autoIncrement: true }),
+    id: serial("id").primaryKey(),
     analysisId: integer("analysis_id")
       .notNull()
       .references(() => analysesTable.id, { onDelete: "cascade" }),
@@ -94,10 +92,10 @@ export const stakeholdersTable = sqliteTable(
   (table) => [index("idx_stakeholders_analysis").on(table.analysisId)],
 );
 
-export const evidenceTable = sqliteTable(
+export const evidenceTable = pgTable(
   "evidence",
   {
-    id: integer("id").primaryKey({ autoIncrement: true }),
+    id: serial("id").primaryKey(),
     analysisId: integer("analysis_id")
       .notNull()
       .references(() => analysesTable.id, { onDelete: "cascade" }),
@@ -108,17 +106,17 @@ export const evidenceTable = sqliteTable(
   (table) => [index("idx_evidence_analysis").on(table.analysisId)],
 );
 
-export const frameworkScoresTable = sqliteTable(
+export const frameworkScoresTable = pgTable(
   "framework_scores",
   {
-    id: integer("id").primaryKey({ autoIncrement: true }),
+    id: serial("id").primaryKey(),
     analysisId: integer("analysis_id")
       .notNull()
       .references(() => analysesTable.id, { onDelete: "cascade" }),
     framework: text("framework").notNull(),
     outcome: text("outcome").notNull().default("SUPPORTS"),
-    score: real("score").notNull(),
-    weightApplied: real("weight_applied").notNull(),
+    score: doublePrecision("score").notNull(),
+    weightApplied: doublePrecision("weight_applied").notNull(),
     reasoning: text("reasoning"),
     principlesJson: text("principles_json").notNull().default("[]"),
     supportingEvidenceJson: text("supporting_evidence_json").notNull().default("[]"),
@@ -136,10 +134,10 @@ export const frameworkScoresTable = sqliteTable(
   (table) => [index("idx_framework_scores_analysis").on(table.analysisId)],
 );
 
-export const alternativesTable = sqliteTable(
+export const alternativesTable = pgTable(
   "alternatives",
   {
-    id: integer("id").primaryKey({ autoIncrement: true }),
+    id: serial("id").primaryKey(),
     analysisId: integer("analysis_id")
       .notNull()
       .references(() => analysesTable.id, { onDelete: "cascade" }),
@@ -150,10 +148,10 @@ export const alternativesTable = sqliteTable(
   (table) => [index("idx_alternatives_analysis").on(table.analysisId)],
 );
 
-export const recommendationsTable = sqliteTable(
+export const recommendationsTable = pgTable(
   "recommendations",
   {
-    id: integer("id").primaryKey({ autoIncrement: true }),
+    id: serial("id").primaryKey(),
     analysisId: integer("analysis_id")
       .notNull()
       .references(() => analysesTable.id, { onDelete: "cascade" }),
@@ -164,10 +162,10 @@ export const recommendationsTable = sqliteTable(
   (table) => [index("idx_recommendations_analysis").on(table.analysisId)],
 );
 
-export const analysisReviewsTable = sqliteTable(
+export const analysisReviewsTable = pgTable(
   "analysis_reviews",
   {
-    id: integer("id").primaryKey({ autoIncrement: true }),
+    id: serial("id").primaryKey(),
     analysisId: integer("analysis_id")
       .notNull()
       .references(() => analysesTable.id, { onDelete: "cascade" }),
@@ -181,7 +179,7 @@ export const analysisReviewsTable = sqliteTable(
     stance: text("stance").notNull(),
     verdict: text("verdict"),
     reason: text("reason").notNull(),
-    createdAt: integer("created_at", { mode: "timestamp" }).notNull().$defaultFn(() => new Date()),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
     index("idx_analysis_reviews_analysis").on(table.analysisId),

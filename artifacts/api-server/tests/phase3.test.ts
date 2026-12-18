@@ -1,9 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
 import http from "node:http";
-import os from "node:os";
-import path from "node:path";
 import type { AddressInfo } from "node:net";
 import {
   createDatabaseConnection,
@@ -22,6 +19,10 @@ function makeTestConfig(): AppConfig {
     logLevel: "silent",
     corsOrigins: ["http://localhost:5173"],
     requestBodyLimit: "1mb",
+    database: {
+      pgliteDataDir: ":memory:",
+      pgPoolMax: 5,
+    },
     ai: {
       provider: "ollama",
       ollamaBaseUrl: "http://127.0.0.1:11434",
@@ -33,17 +34,14 @@ function makeTestConfig(): AppConfig {
   };
 }
 
-function makeTempDb() {
-  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "aece-phase3-test-"));
-  const dbPath = path.join(tempDir, "phase3.sqlite");
-  const conn = createDatabaseConnection(dbPath);
-  const mig = runAdditiveMigrations(conn.sqlite);
+async function makeTempDb() {
+  const conn = await createDatabaseConnection({ nodeEnv: "test", pgliteDataDir: ":memory:" });
+  const mig = await runAdditiveMigrations(conn);
   return {
     conn,
     mig,
-    cleanup: () => {
-      conn.close();
-      fs.rmSync(tempDir, { recursive: true, force: true });
+    cleanup: async () => {
+      await conn.close();
     },
   };
 }
@@ -99,38 +97,42 @@ test("cognition engine: deterministic across runs, handles insufficient evidence
   assert.ok(sparse.evidenceRecords.some((e) => e.kind === "missing"));
 });
 
-test("database: phase 3 migrations apply cleanly and enforce append-only audit_events", () => {
-  const { conn, mig, cleanup } = makeTempDb();
+test("database: PostgreSQL migrations apply cleanly and enforce append-only audit_events triggers", async () => {
+  const { conn, mig, cleanup } = await makeTempDb();
   try {
     assert.deepEqual(mig.applied, [
-      "0001_baseline_foundation.sql",
-      "0002_phase3_domain_foundation.sql",
-      "0003_phase12_risk_fairness_persistence.sql",
-      "0004_phase13_simulation_research_engines.sql",
-      "0005_phase14_integration_governance.sql",
+      "0001_pg_baseline_foundation.sql",
+      "0002_pg_domain_foundation.sql",
+      "0003_pg_risk_fairness_persistence.sql",
+      "0004_pg_simulation_research_engines.sql",
+      "0005_pg_integration_governance.sql",
     ]);
 
-    conn.sqlite
-      .prepare(
-        `INSERT INTO audit_events (event_type, resource_type, resource_id, action_summary, metadata_json, created_at)
-         VALUES ('TEST_EVENT', 'system', '1', 'Initial audit entry', '{}', ?)`,
-      )
-      .run(Date.now());
+    await conn.executor.query(
+      `INSERT INTO audit_events (event_type, resource_type, resource_id, action_summary, metadata_json)
+       VALUES ('TEST_EVENT', 'system', '1', 'Initial audit entry', '{}')`,
+    );
 
-    assert.throws(() => {
-      conn.sqlite.prepare("UPDATE audit_events SET action_summary = 'tampered' WHERE id = 1").run();
-    }, /append-only/);
+    await assert.rejects(
+      async () => {
+        await conn.executor.query("UPDATE audit_events SET action_summary = 'tampered' WHERE id = 1");
+      },
+      /append-only/,
+    );
 
-    assert.throws(() => {
-      conn.sqlite.prepare("DELETE FROM audit_events WHERE id = 1").run();
-    }, /append-only/);
+    await assert.rejects(
+      async () => {
+        await conn.executor.query("DELETE FROM audit_events WHERE id = 1");
+      },
+      /append-only/,
+    );
   } finally {
-    cleanup();
+    await cleanup();
   }
 });
 
 test("auth, workspace isolation, RBAC, and cognition lab end-to-end API", async () => {
-  const { conn, cleanup } = makeTempDb();
+  const { conn, cleanup } = await makeTempDb();
   const app = createApp({
     config: makeTestConfig(),
     database: conn,
@@ -138,6 +140,7 @@ test("auth, workspace isolation, RBAC, and cognition lab end-to-end API", async 
       throw new TypeError("ECONNREFUSED");
     },
     enableHttpLogging: false,
+    serveFrontend: false,
   });
 
   const server = http.createServer(app);
@@ -147,7 +150,6 @@ test("auth, workspace isolation, RBAC, and cognition lab end-to-end API", async 
     const port = (server.address() as AddressInfo).port;
     const baseUrl = `http://127.0.0.1:${port}`;
 
-    // 1. Unauthenticated /me indicates setupRequired: true
     const meBefore = await fetch(`${baseUrl}/api/v1/auth/me`);
     assert.equal(meBefore.status, 200);
     const meBeforeJson = (await meBefore.json()) as {
@@ -156,11 +158,9 @@ test("auth, workspace isolation, RBAC, and cognition lab end-to-end API", async 
     assert.equal(meBeforeJson.data.authenticated, false);
     assert.equal(meBeforeJson.data.setupRequired, true);
 
-    // 2. Protected route rejects unauthenticated caller
     const unauthAnalyses = await fetch(`${baseUrl}/api/v1/analyses`);
     assert.equal(unauthAnalyses.status, 401);
 
-    // 3. Initial owner setup succeeds once
     const setupRes = await fetch(`${baseUrl}/api/v1/auth/setup`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -178,7 +178,6 @@ test("auth, workspace isolation, RBAC, and cognition lab end-to-end API", async 
     };
     const alphaWorkspaceId = setupJson.data.activeWorkspaceId;
 
-    // 4. Second setup attempt is rejected
     const secondSetup = await fetch(`${baseUrl}/api/v1/auth/setup`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -190,7 +189,6 @@ test("auth, workspace isolation, RBAC, and cognition lab end-to-end API", async 
     });
     assert.equal(secondSetup.status, 403);
 
-    // 5. Owner runs a Cognition Lab analysis
     const createAnalysisRes = await fetch(`${baseUrl}/api/v1/analyses`, {
       method: "POST",
       headers: {
@@ -219,7 +217,6 @@ test("auth, workspace isolation, RBAC, and cognition lab end-to-end API", async 
     assert.equal(createdAnalysisJson.data.frameworks.length, 5);
     const analysisId = createdAnalysisJson.data.id;
 
-    // 6. Owner can retrieve saved analysis and audit trail
     const getAnalysisRes = await fetch(`${baseUrl}/api/v1/analyses/${analysisId}`, {
       headers: { Cookie: ownerCookie },
     });
@@ -234,7 +231,6 @@ test("auth, workspace isolation, RBAC, and cognition lab end-to-end API", async 
     };
     assert.ok(auditJson.data.events.some((e) => e.eventType === "ANALYSIS_CREATED"));
 
-    // 7. Register second user -> isolated into their own workspace; cannot access Alpha Governance
     const user2Res = await fetch(`${baseUrl}/api/v1/auth/register`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -256,7 +252,6 @@ test("auth, workspace isolation, RBAC, and cognition lab end-to-end API", async 
     });
     assert.equal(crossWsRes.status, 403);
 
-    // 8. Logout invalidates session cookie
     const logoutRes = await fetch(`${baseUrl}/api/v1/auth/logout`, {
       method: "POST",
       headers: { Cookie: user2Cookie },
@@ -268,7 +263,6 @@ test("auth, workspace isolation, RBAC, and cognition lab end-to-end API", async 
     });
     assert.equal(afterLogout.status, 401);
 
-    // 9. Login with invalid credentials fails; valid credentials succeed
     const badLogin = await fetch(`${baseUrl}/api/v1/auth/login`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -284,6 +278,6 @@ test("auth, workspace isolation, RBAC, and cognition lab end-to-end API", async 
     assert.equal(goodLogin.status, 200);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
-    cleanup();
+    await cleanup();
   }
 });

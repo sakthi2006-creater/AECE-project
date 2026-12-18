@@ -53,11 +53,10 @@ export class AuthRepository {
     role: WorkspaceRole;
     requireEmptyUsersTable?: boolean;
   }): Promise<{ user: PublicUser; workspaceId: number }> {
-    return this.db.transaction((tx) => {
+    return this.db.transaction(async (tx) => {
       if (params.requireEmptyUsersTable) {
-        const currentCount = Number(
-          tx.select({ count: count() }).from(usersTable).all()[0]?.count ?? 0,
-        );
+        const countRows = await tx.select({ count: count() }).from(usersTable);
+        const currentCount = Number(countRows[0]?.count ?? 0);
         if (currentCount > 0) {
           throw new AppError(
             403,
@@ -67,7 +66,7 @@ export class AuthRepository {
         }
       }
 
-      const [user] = tx
+      const [user] = await tx
         .insert(usersTable)
         .values({
           email: params.email.trim().toLowerCase(),
@@ -75,10 +74,9 @@ export class AuthRepository {
           passwordHash: params.passwordHash,
           isActive: true,
         })
-        .returning()
-        .all();
+        .returning();
 
-      const [workspace] = tx
+      const [workspace] = await tx
         .insert(workspacesTable)
         .values({
           slug: params.workspaceSlug,
@@ -86,16 +84,13 @@ export class AuthRepository {
           description: "Primary local ethical intelligence workspace",
           createdByUserId: user.id,
         })
-        .returning()
-        .all();
+        .returning();
 
-      tx.insert(workspaceMembersTable)
-        .values({
-          workspaceId: workspace.id,
-          userId: user.id,
-          role: params.role,
-        })
-        .run();
+      await tx.insert(workspaceMembersTable).values({
+        workspaceId: workspace.id,
+        userId: user.id,
+        role: params.role,
+      });
 
       return {
         user: {

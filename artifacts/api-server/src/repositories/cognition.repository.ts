@@ -43,8 +43,8 @@ export class CognitionRepository {
       errorMessage?: string | null;
     };
   }) {
-    return this.db.transaction((tx) => {
-      const [analysis] = tx
+    return this.db.transaction(async (tx) => {
+      const [analysis] = await tx
         .insert(analysesTable)
         .values({
           workspaceId: params.workspaceId,
@@ -77,24 +77,21 @@ export class CognitionRepository {
           reviewStatus: "PENDING",
           createdByUserId: params.userId,
         })
-        .returning()
-        .all();
+        .returning();
 
-      tx.insert(analysisRunsTable)
-        .values({
-          analysisId: analysis.id,
-          provider: params.runInfo.provider,
-          modelIdentifier: params.runInfo.modelIdentifier,
-          evaluationMethod: params.output.evaluationMethod,
-          durationMs: params.runInfo.durationMs,
-          status: params.runInfo.status,
-          errorMessage: params.runInfo.errorMessage ?? null,
-        })
-        .run();
+      await tx.insert(analysisRunsTable).values({
+        analysisId: analysis.id,
+        provider: params.runInfo.provider,
+        modelIdentifier: params.runInfo.modelIdentifier,
+        evaluationMethod: params.output.evaluationMethod,
+        durationMs: params.runInfo.durationMs,
+        status: params.runInfo.status,
+        errorMessage: params.runInfo.errorMessage ?? null,
+      });
 
-      for (const fw of params.output.frameworks) {
-        tx.insert(frameworkScoresTable)
-          .values({
+      if (params.output.frameworks.length > 0) {
+        await tx.insert(frameworkScoresTable).values(
+          params.output.frameworks.map((fw) => ({
             analysisId: analysis.id,
             framework: fw.framework,
             outcome: fw.outcome,
@@ -113,53 +110,53 @@ export class CognitionRepository {
             recommendationsJson: JSON.stringify(fw.recommendations),
             uncertaintyNote: fw.uncertaintyNote,
             rulesAppliedJson: JSON.stringify(fw.rulesApplied),
-          })
-          .run();
+          })),
+        );
       }
 
-      for (const sh of params.output.stakeholders) {
-        tx.insert(stakeholdersTable)
-          .values({
+      if (params.output.stakeholders.length > 0) {
+        await tx.insert(stakeholdersTable).values(
+          params.output.stakeholders.map((sh) => ({
             analysisId: analysis.id,
             name: sh.name,
             groupType: sh.groupType,
             impactSummary: sh.impactSummary,
             vulnerabilityNote: sh.vulnerabilityNote,
-          })
-          .run();
+          })),
+        );
       }
 
-      for (const ev of params.output.evidenceRecords) {
-        tx.insert(evidenceTable)
-          .values({
+      if (params.output.evidenceRecords.length > 0) {
+        await tx.insert(evidenceTable).values(
+          params.output.evidenceRecords.map((ev) => ({
             analysisId: analysis.id,
             kind: ev.kind,
             summary: ev.summary,
             sourceRef: ev.sourceRef,
-          })
-          .run();
+          })),
+        );
       }
 
-      for (const alt of params.output.alternatives) {
-        tx.insert(alternativesTable)
-          .values({
+      if (params.output.alternatives.length > 0) {
+        await tx.insert(alternativesTable).values(
+          params.output.alternatives.map((alt) => ({
             analysisId: analysis.id,
             title: alt.title,
             rationale: alt.rationale,
             tradeoffs: alt.tradeoffs,
-          })
-          .run();
+          })),
+        );
       }
 
-      for (const rec of params.output.recommendations) {
-        tx.insert(recommendationsTable)
-          .values({
+      if (params.output.recommendations.length > 0) {
+        await tx.insert(recommendationsTable).values(
+          params.output.recommendations.map((rec) => ({
             analysisId: analysis.id,
             priority: rec.priority,
             action: rec.action,
             rationale: rec.rationale,
-          })
-          .run();
+          })),
+        );
       }
 
       return analysis;
@@ -292,8 +289,8 @@ export class CognitionRepository {
     verdict?: string | null;
     reason: string;
   }) {
-    return this.db.transaction((tx) => {
-      const found = tx
+    return this.db.transaction(async (tx) => {
+      const found = await tx
         .select()
         .from(analysesTable)
         .where(
@@ -302,14 +299,13 @@ export class CognitionRepository {
             eq(analysesTable.workspaceId, params.workspaceId),
           ),
         )
-        .limit(1)
-        .all();
+        .limit(1);
 
       const existing = found[0];
       if (!existing) return null;
 
       const now = new Date();
-      const [review] = tx
+      const [review] = await tx
         .insert(analysisReviewsTable)
         .values({
           analysisId: params.analysisId,
@@ -321,13 +317,13 @@ export class CognitionRepository {
           reason: params.reason.trim(),
           createdAt: now,
         })
-        .returning()
-        .all();
+        .returning();
 
       const nextReviewStatus =
         params.verdict && params.verdict !== existing.verdict ? "OVERRIDDEN" : "REVIEWED";
 
-      tx.update(analysesTable)
+      await tx
+        .update(analysesTable)
         .set({
           reviewStatus: nextReviewStatus,
           reviewedVerdict: params.verdict ?? existing.reviewedVerdict ?? existing.verdict,
@@ -335,8 +331,7 @@ export class CognitionRepository {
           reviewedByUserId: params.reviewerUserId,
           reviewedAt: now,
         })
-        .where(eq(analysesTable.id, params.analysisId))
-        .run();
+        .where(eq(analysesTable.id, params.analysisId));
 
       return {
         review: { ...review, createdAt: review.createdAt.toISOString() },

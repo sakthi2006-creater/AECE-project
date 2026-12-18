@@ -17,12 +17,12 @@ function extractCookiePair(res: Response): { rawHeader: string; pair: string } {
   return { rawHeader: raw, pair: raw.split(";")[0] };
 }
 
-test("render config: supports RENDER_EXTERNAL_URL, AI_PROVIDER=disabled, and strict production validation", () => {
+test("render config: supports RENDER_EXTERNAL_URL, DATABASE_URL, AI_PROVIDER=disabled, and strict production validation", () => {
   const renderCfg = loadConfig({
     NODE_ENV: "production",
     PORT: "10000",
     RENDER_EXTERNAL_URL: "https://aece-project.onrender.com/",
-    SQLITE_DB_PATH: "/var/data/aece.sqlite",
+    DATABASE_URL: "postgresql://user:pass@ep-demo-pooler.us-east-2.aws.neon.tech/neondb?sslmode=require",
     AI_PROVIDER: "disabled",
     CLOUD_AI_ENABLED: "false",
   });
@@ -30,15 +30,34 @@ test("render config: supports RENDER_EXTERNAL_URL, AI_PROVIDER=disabled, and str
   assert.equal(renderCfg.isProduction, true);
   assert.equal(renderCfg.port, 10000);
   assert.deepEqual(renderCfg.corsOrigins, ["https://aece-project.onrender.com"]);
-  assert.equal(renderCfg.sqliteDbPath, "/var/data/aece.sqlite");
+  assert.ok(renderCfg.database.databaseUrl?.includes("neon.tech"));
   assert.equal(renderCfg.ai.provider, "disabled");
 
-  assert.throws(() => loadConfig({ NODE_ENV: "production", PORT: "10000" }), ConfigurationError);
+  // Missing CORS_ORIGIN/RENDER_EXTERNAL_URL fails
+  assert.throws(
+    () =>
+      loadConfig({
+        NODE_ENV: "production",
+        PORT: "10000",
+        DATABASE_URL: "postgresql://user:pass@ep-demo.neon.tech/neondb",
+      }),
+    ConfigurationError,
+  );
+
+  // Missing DATABASE_URL in production fails fast
+  assert.throws(
+    () =>
+      loadConfig({
+        NODE_ENV: "production",
+        PORT: "10000",
+        RENDER_EXTERNAL_URL: "https://aece-project.onrender.com",
+      }),
+    ConfigurationError,
+  );
 });
 
 test("render single-service: serves Vite SPA static assets, guards /api & /ws, sets Secure cookies, and runs deterministic cognition with AI_PROVIDER=disabled", async () => {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "aece-render-test-"));
-  const nestedDbPath = path.join(tempDir, "var", "data", "aece.sqlite");
   const frontendDir = path.join(tempDir, "dist", "public");
   fs.mkdirSync(path.join(frontendDir, "assets"), { recursive: true });
   fs.writeFileSync(
@@ -52,14 +71,15 @@ test("render single-service: serves Vite SPA static assets, guards /api & /ws, s
     "utf-8",
   );
 
-  const conn = createDatabaseConnection(nestedDbPath);
-  const mig = runAdditiveMigrations(conn.sqlite);
-  assert.ok(mig.applied.includes("0005_phase14_integration_governance.sql"));
+  const conn = await createDatabaseConnection({ nodeEnv: "test", pgliteDataDir: ":memory:" });
+  const mig = await runAdditiveMigrations(conn);
+  assert.ok(mig.applied.includes("0005_pg_integration_governance.sql"));
 
   const config: AppConfig = loadConfig({
     NODE_ENV: "production",
     PORT: "10000",
     RENDER_EXTERNAL_URL: "https://aece-project.onrender.com",
+    DATABASE_URL: "postgresql://user:pass@ep-demo-pooler.us-east-2.aws.neon.tech/neondb?sslmode=require",
     AI_PROVIDER: "disabled",
     CLOUD_AI_ENABLED: "false",
     LOG_LEVEL: "silent",
@@ -81,7 +101,6 @@ test("render single-service: serves Vite SPA static assets, guards /api & /ws, s
     const port = (server.address() as AddressInfo).port;
     const baseUrl = `http://127.0.0.1:${port}`;
 
-    // 1. Frontend static & SPA fallback routes
     const rootRes = await fetch(`${baseUrl}/`);
     assert.equal(rootRes.status, 200);
     assert.ok((rootRes.headers.get("content-type") ?? "").includes("text/html"));
@@ -101,7 +120,6 @@ test("render single-service: serves Vite SPA static assets, guards /api & /ws, s
     assert.equal(missingAssetRes.status, 404);
     assert.equal((missingAssetRes.headers.get("content-type") ?? "").includes("application/json"), true);
 
-    // 2. API unknown routes return JSON 404 (never intercepted by SPA index.html)
     for (const apiNotFound of ["/api/v1/does-not-exist", "/api/does-not-exist", "/ws"]) {
       const res = await fetch(`${baseUrl}${apiNotFound}`);
       assert.equal(res.status, 404, `Expected 404 for ${apiNotFound}`);
@@ -110,16 +128,15 @@ test("render single-service: serves Vite SPA static assets, guards /api & /ws, s
       assert.equal(json.error.code, "NOT_FOUND");
     }
 
-    // 3. AI_PROVIDER=disabled reports accurately and readiness passes
     const readyRes = await fetch(`${baseUrl}/api/v1/health/ready`);
     assert.equal(readyRes.status, 200);
     const readyJson = (await readyRes.json()) as {
-      data: { aiProvider: { provider: string; mode: string } };
+      data: { aiProvider: { provider: string; mode: string }; database: { dialect: string; dbPath: string } };
     };
     assert.equal(readyJson.data.aiProvider.provider, "disabled");
     assert.equal(readyJson.data.aiProvider.mode, "rule-based-fallback");
+    assert.equal(readyJson.data.database.dialect, "postgresql");
 
-    // 4. Auth setup emits HttpOnly, SameSite=Lax, Secure cookie in production and accepts Render Origin
     const setupRes = await fetch(`${baseUrl}/api/v1/auth/setup`, {
       method: "POST",
       headers: {
@@ -139,7 +156,6 @@ test("render single-service: serves Vite SPA static assets, guards /api & /ws, s
     assert.match(rawHeader, /SameSite=Lax/i);
     assert.match(rawHeader, /Secure/i);
 
-    // 5. WebSocket /ws rejects unauthenticated sockets and accepts authenticated session cookies
     const unauthCloseCode = await new Promise<number>((resolve) => {
       const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
       ws.on("close", (code) => resolve(code));
@@ -159,7 +175,6 @@ test("render single-service: serves Vite SPA static assets, guards /api & /ws, s
     });
     assert.ok(authWsMsg.includes("AECE WebSocket connected"));
 
-    // 6. Deterministic Cognition succeeds with AI_PROVIDER=disabled
     const anlRes = await fetch(`${baseUrl}/api/v1/analyses`, {
       method: "POST",
       headers: {
@@ -198,7 +213,7 @@ test("render single-service: serves Vite SPA static assets, guards /api & /ws, s
   } finally {
     await closeWebSocket();
     await new Promise<void>((resolve) => server.close(() => resolve()));
-    conn.close();
+    await conn.close();
     fs.rmSync(tempDir, { recursive: true, force: true });
   }
 });

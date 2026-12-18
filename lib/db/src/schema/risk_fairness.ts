@@ -1,11 +1,11 @@
-import { index, integer, real, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { pgTable, serial, integer, text, doublePrecision, boolean, timestamp, index } from "drizzle-orm/pg-core";
 import { usersTable, workspacesTable } from "./core";
 import { aiSystemsTable, datasetsTable } from "./registry";
 
-export const riskItemsTable = sqliteTable(
+export const riskItemsTable = pgTable(
   "risk_items",
   {
-    id: integer("id").primaryKey({ autoIncrement: true }),
+    id: serial("id").primaryKey(),
     workspaceId: integer("workspace_id")
       .notNull()
       .references(() => workspacesTable.id, { onDelete: "cascade" }),
@@ -33,8 +33,8 @@ export const riskItemsTable = sqliteTable(
     createdByUserId: integer("created_by_user_id")
       .notNull()
       .references(() => usersTable.id),
-    createdAt: integer("created_at", { mode: "timestamp" }).notNull().$defaultFn(() => new Date()),
-    updatedAt: integer("updated_at", { mode: "timestamp" }).notNull().$defaultFn(() => new Date()),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
     index("idx_risk_items_workspace").on(table.workspaceId),
@@ -42,10 +42,10 @@ export const riskItemsTable = sqliteTable(
   ],
 );
 
-export const fairnessEvaluationsTable = sqliteTable(
+export const fairnessEvaluationsTable = pgTable(
   "fairness_evaluations",
   {
-    id: integer("id").primaryKey({ autoIncrement: true }),
+    id: serial("id").primaryKey(),
     workspaceId: integer("workspace_id")
       .notNull()
       .references(() => workspacesTable.id, { onDelete: "cascade" }),
@@ -65,18 +65,16 @@ export const fairnessEvaluationsTable = sqliteTable(
     excludedInvalidOutcomeRows: integer("excluded_invalid_outcome_rows").notNull().default(0),
     groupResultsJson: text("group_results_json").notNull().default("[]"),
     intersectionalJson: text("intersectional_json"),
-    demographicParityDifference: real("demographic_parity_difference"),
-    disparateImpactRatio: real("disparate_impact_ratio"),
-    hasSmallSampleWarning: integer("has_small_sample_warning", { mode: "boolean" })
-      .notNull()
-      .default(false),
+    demographicParityDifference: doublePrecision("demographic_parity_difference"),
+    disparateImpactRatio: doublePrecision("disparate_impact_ratio"),
+    hasSmallSampleWarning: boolean("has_small_sample_warning").notNull().default(false),
     methodologyVersion: text("methodology_version").notNull(),
     scopeLimitationsJson: text("scope_limitations_json").notNull().default("[]"),
     evaluatorUserId: integer("evaluator_user_id")
       .notNull()
       .references(() => usersTable.id),
     evaluatorName: text("evaluator_name").notNull(),
-    createdAt: integer("created_at", { mode: "timestamp" }).notNull().$defaultFn(() => new Date()),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
     index("idx_fairness_evals_workspace").on(table.workspaceId),

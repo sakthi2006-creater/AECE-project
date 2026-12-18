@@ -9,7 +9,7 @@ import { createDatabaseConnection, runAdditiveMigrations } from "@workspace/db";
 import type { AppConfig } from "../src/config/env.js";
 import { createApp } from "../src/app.js";
 
-function makeTestConfig(): AppConfig {
+function makeTestConfig(pgliteDataDir: string): AppConfig {
   return {
     nodeEnv: "test",
     isProduction: false,
@@ -17,6 +17,10 @@ function makeTestConfig(): AppConfig {
     logLevel: "silent",
     corsOrigins: ["http://localhost:5173"],
     requestBodyLimit: "1mb",
+    database: {
+      pgliteDataDir,
+      pgPoolMax: 5,
+    },
     ai: {
       provider: "ollama",
       ollamaBaseUrl: "http://127.0.0.1:11434",
@@ -28,21 +32,6 @@ function makeTestConfig(): AppConfig {
   };
 }
 
-function makeTempDbFile() {
-  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "aece-phase12-test-"));
-  const dbPath = path.join(tempDir, "phase12.sqlite");
-  const conn = createDatabaseConnection(dbPath);
-  const mig = runAdditiveMigrations(conn.sqlite);
-  return {
-    dbPath,
-    conn,
-    mig,
-    cleanup: () => {
-      fs.rmSync(tempDir, { recursive: true, force: true });
-    },
-  };
-}
-
 function extractCookieHeader(res: Response): string {
   const raw = res.headers.get("set-cookie");
   assert.ok(raw, "Expected set-cookie header");
@@ -50,16 +39,21 @@ function extractCookieHeader(res: Response): string {
 }
 
 test("phase 12: risk and fairness persistence across reload, workspace isolation, RBAC & audit trail", async () => {
-  const { dbPath, conn, mig, cleanup } = makeTempDbFile();
-  assert.ok(mig.applied.includes("0003_phase12_risk_fairness_persistence.sql"));
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "aece-phase12-pg-"));
+  const pgliteDir = path.join(tempDir, "pgdata");
+
+  const conn1 = await createDatabaseConnection({ nodeEnv: "test", pgliteDataDir: pgliteDir });
+  const mig = await runAdditiveMigrations(conn1);
+  assert.ok(mig.applied.includes("0003_pg_risk_fairness_persistence.sql"));
 
   const app1 = createApp({
-    config: makeTestConfig(),
-    database: conn,
+    config: makeTestConfig(pgliteDir),
+    database: conn1,
     aiFetch: async () => {
       throw new TypeError("ECONNREFUSED");
     },
     enableHttpLogging: false,
+    serveFrontend: false,
   });
 
   const server1 = http.createServer(app1);
@@ -74,7 +68,6 @@ test("phase 12: risk and fairness persistence across reload, workspace isolation
     const port1 = (server1.address() as AddressInfo).port;
     const baseUrl1 = `http://127.0.0.1:${port1}`;
 
-    // 1. Setup owner
     const setupRes = await fetch(`${baseUrl1}/api/v1/auth/setup`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -90,7 +83,6 @@ test("phase 12: risk and fairness persistence across reload, workspace isolation
     const setupJson = (await setupRes.json()) as { data: { activeWorkspaceId: number } };
     wsId = setupJson.data.activeWorkspaceId;
 
-    // 2. Register second isolated user + viewer in workspace 1
     const otherUserRes = await fetch(`${baseUrl1}/api/v1/auth/register`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -114,14 +106,14 @@ test("phase 12: risk and fairness persistence across reload, workspace isolation
       }),
     });
     const viewerCookie = extractCookieHeader(viewerReg);
-    const viewerJson = (await viewerReg.json()) as { data: { user: { id: number } } };
-    conn.sqlite
-      .prepare(
-        "INSERT INTO workspace_members (workspace_id, user_id, role, created_at) VALUES (?, ?, 'viewer', ?)",
-      )
-      .run(wsId, viewerJson.data.user.id, Date.now());
 
-    // 3. Invalid likelihood/impact rejected (400)
+    const addViewerRes = await fetch(`${baseUrl1}/api/v1/workspaces/${wsId}/members`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: ownerCookie },
+      body: JSON.stringify({ email: "p12-viewer@aece.local", role: "viewer" }),
+    });
+    assert.equal(addViewerRes.status, 201);
+
     const badRiskRes = await fetch(`${baseUrl1}/api/v1/risks`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: ownerCookie },
@@ -136,7 +128,6 @@ test("phase 12: risk and fairness persistence across reload, workspace isolation
     });
     assert.equal(badRiskRes.status, 400);
 
-    // 4. Create valid catastrophic low-probability risk
     const riskRes = await fetch(`${baseUrl1}/api/v1/risks`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: ownerCookie },
@@ -162,7 +153,6 @@ test("phase 12: risk and fairness persistence across reload, workspace isolation
     assert.equal(riskJson.data.inherentScore, 5);
     assert.equal(riskJson.data.residualSeverity, "SEVERE_LOW_PROBABILITY");
 
-    // 5. Viewer cannot update or delete risk (403)
     const viewerPatch = await fetch(`${baseUrl1}/api/v1/risks/${createdRiskId}`, {
       method: "PATCH",
       headers: {
@@ -174,7 +164,6 @@ test("phase 12: risk and fairness persistence across reload, workspace isolation
     });
     assert.equal(viewerPatch.status, 403);
 
-    // 6. Owner updates status -> emits RISK_STATUS_CHANGED
     const ownerPatch = await fetch(`${baseUrl1}/api/v1/risks/${createdRiskId}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json", Cookie: ownerCookie },
@@ -182,13 +171,11 @@ test("phase 12: risk and fairness persistence across reload, workspace isolation
     });
     assert.equal(ownerPatch.status, 200);
 
-    // 7. Cross-workspace user cannot read risk (403)
     const crossRisk = await fetch(`${baseUrl1}/api/v1/risks/${createdRiskId}`, {
       headers: { Cookie: otherCookie, "x-workspace-id": String(wsId) },
     });
     assert.equal(crossRisk.status, 403);
 
-    // 8. Invalid fairness evaluation payload rejected (400)
     const badFairness = await fetch(`${baseUrl1}/api/v1/fairness/evaluations`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: ownerCookie },
@@ -201,16 +188,15 @@ test("phase 12: risk and fairness persistence across reload, workspace isolation
         comparisonConvention: "max-min",
         totalRows: 10,
         evaluatedRows: 10,
-        groupResults: [], // invalid: empty
-        demographicParityDifference: 2.5, // invalid: > 1
+        groupResults: [],
+        demographicParityDifference: 2.5,
         disparateImpactRatio: 0.5,
-        methodologyVersion: "", // invalid: missing
+        methodologyVersion: "",
         scopeLimitations: [],
       }),
     });
     assert.equal(badFairness.status, 400);
 
-    // 9. Save valid derived fairness evaluation
     const fairRes = await fetch(`${baseUrl1}/api/v1/fairness/evaluations`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: ownerCookie },
@@ -260,13 +246,11 @@ test("phase 12: risk and fairness persistence across reload, workspace isolation
     const fairJson = (await fairRes.json()) as { data: { id: number } };
     createdEvalId = fairJson.data.id;
 
-    // 10. Cross-workspace isolation on fairness evaluations
     const crossFair = await fetch(`${baseUrl1}/api/v1/fairness/evaluations/${createdEvalId}`, {
       headers: { Cookie: otherCookie, "x-workspace-id": String(wsId) },
     });
     assert.equal(crossFair.status, 403);
 
-    // 11. Verify audit events exist
     const auditRes = await fetch(`${baseUrl1}/api/v1/audit`, {
       headers: { Cookie: ownerCookie },
     });
@@ -280,18 +264,19 @@ test("phase 12: risk and fairness persistence across reload, workspace isolation
     assert.ok(types.includes("FAIRNESS_EVALUATION_SAVED"));
   } finally {
     await new Promise<void>((resolve) => server1.close(() => resolve()));
-    conn.close();
+    await conn1.close();
   }
 
-  // 12. Simulate server restart / reload against the same SQLite DB file
-  const conn2 = createDatabaseConnection(dbPath);
+  // Simulate server restart / reload against the same persistent PGlite directory
+  const conn2 = await createDatabaseConnection({ nodeEnv: "test", pgliteDataDir: pgliteDir });
   const app2 = createApp({
-    config: makeTestConfig(),
+    config: makeTestConfig(pgliteDir),
     database: conn2,
     aiFetch: async () => {
       throw new TypeError("ECONNREFUSED");
     },
     enableHttpLogging: false,
+    serveFrontend: false,
   });
   const server2 = http.createServer(app2);
   await new Promise<void>((resolve) => server2.listen(0, "127.0.0.1", () => resolve()));
@@ -320,7 +305,7 @@ test("phase 12: risk and fairness persistence across reload, workspace isolation
     assert.equal(evalData.data.demographicParityDifference, 0.3);
   } finally {
     await new Promise<void>((resolve) => server2.close(() => resolve()));
-    conn2.close();
-    cleanup();
+    await conn2.close();
+    fs.rmSync(tempDir, { recursive: true, force: true });
   }
 });

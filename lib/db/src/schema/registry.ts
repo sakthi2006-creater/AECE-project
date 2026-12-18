@@ -1,10 +1,10 @@
-import { sqliteTable, integer, text, index } from "drizzle-orm/sqlite-core";
+import { pgTable, serial, integer, text, boolean, timestamp, index } from "drizzle-orm/pg-core";
 import { projectsTable, usersTable, workspacesTable } from "./core";
 
-export const aiSystemsTable = sqliteTable(
+export const aiSystemsTable = pgTable(
   "ai_systems",
   {
-    id: integer("id").primaryKey({ autoIncrement: true }),
+    id: serial("id").primaryKey(),
     workspaceId: integer("workspace_id")
       .notNull()
       .references(() => workspacesTable.id, { onDelete: "cascade" }),
@@ -20,16 +20,16 @@ export const aiSystemsTable = sqliteTable(
     createdByUserId: integer("created_by_user_id")
       .notNull()
       .references(() => usersTable.id),
-    createdAt: integer("created_at", { mode: "timestamp" }).notNull().$defaultFn(() => new Date()),
-    updatedAt: integer("updated_at", { mode: "timestamp" }).notNull().$defaultFn(() => new Date()),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [index("idx_ai_systems_workspace").on(table.workspaceId)],
 );
 
-export const modelsTable = sqliteTable(
+export const modelsTable = pgTable(
   "models",
   {
-    id: integer("id").primaryKey({ autoIncrement: true }),
+    id: serial("id").primaryKey(),
     workspaceId: integer("workspace_id")
       .notNull()
       .references(() => workspacesTable.id, { onDelete: "cascade" }),
@@ -39,18 +39,18 @@ export const modelsTable = sqliteTable(
     provider: text("provider").notNull(),
     modelIdentifier: text("model_identifier").notNull(),
     version: text("version").notNull().default("1.0"),
-    isLocal: integer("is_local", { mode: "boolean" }).notNull().default(true),
+    isLocal: boolean("is_local").notNull().default(true),
     capabilitiesJson: text("capabilities_json").notNull().default("[]"),
     limitations: text("limitations"),
-    createdAt: integer("created_at", { mode: "timestamp" }).notNull().$defaultFn(() => new Date()),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [index("idx_models_workspace").on(table.workspaceId)],
 );
 
-export const datasetsTable = sqliteTable(
+export const datasetsTable = pgTable(
   "datasets",
   {
-    id: integer("id").primaryKey({ autoIncrement: true }),
+    id: serial("id").primaryKey(),
     workspaceId: integer("workspace_id")
       .notNull()
       .references(() => workspacesTable.id, { onDelete: "cascade" }),
@@ -64,7 +64,7 @@ export const datasetsTable = sqliteTable(
     createdByUserId: integer("created_by_user_id")
       .notNull()
       .references(() => usersTable.id),
-    createdAt: integer("created_at", { mode: "timestamp" }).notNull().$defaultFn(() => new Date()),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [index("idx_datasets_workspace").on(table.workspaceId)],
 );

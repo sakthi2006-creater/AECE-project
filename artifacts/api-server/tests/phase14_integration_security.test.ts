@@ -1,9 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
 import http from "node:http";
-import os from "node:os";
-import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { createDatabaseConnection, runAdditiveMigrations } from "@workspace/db";
 import type { AppConfig } from "../src/config/env.js";
@@ -19,6 +16,10 @@ function makeTestConfig(): AppConfig {
     logLevel: "silent",
     corsOrigins: ["http://localhost:5173"],
     requestBodyLimit: "1mb",
+    database: {
+      pgliteDataDir: ":memory:",
+      pgPoolMax: 5,
+    },
     ai: {
       provider: "ollama",
       ollamaBaseUrl: "http://127.0.0.1:11434",
@@ -30,17 +31,14 @@ function makeTestConfig(): AppConfig {
   };
 }
 
-function makeTempDbFile() {
-  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "aece-phase14-test-"));
-  const dbPath = path.join(tempDir, "phase14.sqlite");
-  const conn = createDatabaseConnection(dbPath);
-  const mig = runAdditiveMigrations(conn.sqlite);
+async function makeTempMemoryDb() {
+  const conn = await createDatabaseConnection({ nodeEnv: "test", pgliteDataDir: ":memory:" });
+  const mig = await runAdditiveMigrations(conn);
   return {
-    dbPath,
     conn,
     mig,
-    cleanup: () => {
-      fs.rmSync(tempDir, { recursive: true, force: true });
+    cleanup: async () => {
+      await conn.close();
     },
   };
 }
@@ -99,12 +97,13 @@ test("phase 14 methodology: deontological veto holds over high utility and AI mo
 });
 
 test("phase 14 security & E2E: isolation, FK ownership, RBAC, hash-chained audit, local Ollama note, and reports bundle", async () => {
-  const { dbPath, conn, mig, cleanup } = makeTempDbFile();
-  assert.ok(mig.applied.includes("0005_phase14_integration_governance.sql"));
+  const { conn, mig, cleanup } = await makeTempMemoryDb();
+  assert.ok(mig.applied.includes("0005_pg_integration_governance.sql"));
 
   const app = createApp({
     config: makeTestConfig(),
     database: conn,
+    serveFrontend: false,
     aiFetch: async (url) => {
       const target = String(url);
       if (target.endsWith("/api/tags")) {
@@ -134,11 +133,15 @@ test("phase 14 security & E2E: isolation, FK ownership, RBAC, hash-chained audit
     const port = (server.address() as AddressInfo).port;
     const baseUrl = `http://127.0.0.1:${port}`;
 
-    // 1. Public health endpoints sanitize filesystem dbPath and unauthenticated protected routes return 401
+    // 1. Public health endpoints sanitize target label and unauthenticated protected routes return 401
     const readyRes = await fetch(`${baseUrl}/api/v1/health/ready`);
     assert.equal(readyRes.status, 200);
-    const readyJson = (await readyRes.json()) as { data: { database: { dbPath: string } } };
-    assert.equal(readyJson.data.database.dbPath, "phase14.sqlite");
+    const readyJson = (await readyRes.json()) as {
+      data: { database: { dbPath: string; dialect: string; migrationsOk: boolean } };
+    };
+    assert.equal(readyJson.data.database.dbPath, ":memory:");
+    assert.equal(readyJson.data.database.dialect, "postgresql");
+    assert.equal(readyJson.data.database.migrationsOk, true);
 
     for (const unauthUrl of [
       "/api/v1/decisions",
@@ -437,7 +440,6 @@ test("phase 14 security & E2E: isolation, FK ownership, RBAC, hash-chained audit
     assert.equal(bundleJson.data.analyses.length, 1);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
-    conn.close();
-    cleanup();
+    await cleanup();
   }
 });

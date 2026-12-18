@@ -151,8 +151,8 @@ export class SimulationsRepository {
     const started = new Date(params.execution.executedAt);
     const completed = new Date();
 
-    return this.db.transaction((tx) => {
-      const [run] = tx
+    return this.db.transaction(async (tx) => {
+      const [run] = await tx
         .insert(simulationRunsTable)
         .values({
           workspaceId: params.workspaceId,
@@ -164,12 +164,11 @@ export class SimulationsRepository {
           startedAt: started,
           completedAt: completed,
         })
-        .returning()
-        .all();
+        .returning();
 
-      for (const ev of params.execution.events) {
-        tx.insert(simulationRunEventsTable)
-          .values({
+      if (params.execution.events.length > 0) {
+        await tx.insert(simulationRunEventsTable).values(
+          params.execution.events.map((ev) => ({
             runId: run.id,
             workspaceId: params.workspaceId,
             stepOrder: ev.stepOrder,
@@ -177,13 +176,13 @@ export class SimulationsRepository {
             status: ev.status,
             detail: ev.detail,
             createdAt: completed,
-          })
-          .run();
+          })),
+        );
       }
 
-      for (const variant of params.execution.variants) {
-        tx.insert(simulationResultsTable)
-          .values({
+      if (params.execution.variants.length > 0) {
+        await tx.insert(simulationResultsTable).values(
+          params.execution.variants.map((variant) => ({
             runId: run.id,
             workspaceId: params.workspaceId,
             variantKey: variant.variantKey,
@@ -197,8 +196,8 @@ export class SimulationsRepository {
             warningsJson: JSON.stringify(variant.warnings),
             limitationsJson: JSON.stringify(variant.limitations),
             createdAt: completed,
-          })
-          .run();
+          })),
+        );
       }
 
       return run;

@@ -65,8 +65,13 @@ export interface AIProviderStatus {
 
 export interface DatabaseHealth {
   connected: boolean;
-  dialect: "sqlite";
+  dialect: "postgresql" | "sqlite";
+  driver?: "postgres" | "pglite";
   dbPath: string;
+  migrationsOk?: boolean;
+  appliedMigrations?: number;
+  expectedMigrations?: number;
+  pendingMigrations?: string[];
   integrityOk: boolean;
   tables: {
     decisions: number;

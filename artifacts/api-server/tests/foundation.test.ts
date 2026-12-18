@@ -25,6 +25,10 @@ function makeTestConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     logLevel: "silent",
     corsOrigins: ["http://localhost:5173"],
     requestBodyLimit: "1mb",
+    database: {
+      pgliteDataDir: ":memory:",
+      pgPoolMax: 5,
+    },
     ai: {
       provider: "ollama",
       ollamaBaseUrl: "http://127.0.0.1:11434",
@@ -37,33 +41,46 @@ function makeTestConfig(overrides: Partial<AppConfig> = {}): AppConfig {
   };
 }
 
-function makeIsolatedTempDb() {
-  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "aece-test-db-"));
-  const dbPath = path.join(tempDir, "test.sqlite");
-  const conn = createDatabaseConnection(dbPath);
-  const migrationResult = runAdditiveMigrations(conn.sqlite);
+async function makeIsolatedMemoryDb() {
+  const conn = await createDatabaseConnection({ nodeEnv: "test", pgliteDataDir: ":memory:" });
+  const migrationResult = await runAdditiveMigrations(conn);
   return {
     conn,
     migrationResult,
-    cleanup: () => {
-      conn.close();
-      fs.rmSync(tempDir, { recursive: true, force: true });
+    cleanup: async () => {
+      await conn.close();
     },
   };
 }
 
-test("env config: loads safe development defaults", () => {
+test("env config: loads safe development defaults and PGlite mode", () => {
   const cfg = loadConfig({ NODE_ENV: "development" });
   assert.equal(cfg.port, 3001);
   assert.equal(cfg.ai.provider, "ollama");
   assert.equal(cfg.ai.cloudAiEnabled, false);
+  assert.equal(cfg.database.databaseUrl, undefined);
   assert.deepEqual(cfg.corsOrigins, ["http://localhost:5173", "http://127.0.0.1:5173"]);
 });
 
-test("env config: requires PORT and CORS_ORIGIN in production and blocks wildcard", () => {
+test("env config: requires PORT, CORS_ORIGIN, and valid DATABASE_URL in production and blocks wildcard", () => {
   assert.throws(() => loadConfig({ NODE_ENV: "production" }), ConfigurationError);
   assert.throws(
-    () => loadConfig({ NODE_ENV: "production", PORT: "3001", CORS_ORIGIN: "*" }),
+    () =>
+      loadConfig({
+        NODE_ENV: "production",
+        PORT: "3001",
+        CORS_ORIGIN: "https://aece.example.org",
+      }),
+    ConfigurationError,
+  );
+  assert.throws(
+    () =>
+      loadConfig({
+        NODE_ENV: "production",
+        PORT: "3001",
+        CORS_ORIGIN: "*",
+        DATABASE_URL: "postgresql://user:pass@ep-demo.neon.tech/neondb?sslmode=require",
+      }),
     ConfigurationError,
   );
   assert.throws(
@@ -74,28 +91,30 @@ test("env config: requires PORT and CORS_ORIGIN in production and blocks wildcar
     NODE_ENV: "production",
     PORT: "8080",
     CORS_ORIGIN: "https://aece.example.org",
+    DATABASE_URL: "postgresql://user:pass@ep-demo.neon.tech/neondb?sslmode=require",
   });
   assert.equal(validProd.port, 8080);
   assert.deepEqual(validProd.corsOrigins, ["https://aece.example.org"]);
+  assert.ok(validProd.database.databaseUrl?.startsWith("postgresql://"));
 });
 
-test("database: temp DB migration discovery, idempotency, repository CRUD, and real sqlite.db preservation", async () => {
-  const { conn, migrationResult, cleanup } = makeIsolatedTempDb();
+test("database: PostgreSQL migration discovery, idempotency, repository CRUD, and persistent PGlite directory", async () => {
+  const { conn, migrationResult, cleanup } = await makeIsolatedMemoryDb();
   try {
     const expectedMigrations = [
-      "0001_baseline_foundation.sql",
-      "0002_phase3_domain_foundation.sql",
-      "0003_phase12_risk_fairness_persistence.sql",
-      "0004_phase13_simulation_research_engines.sql",
-      "0005_phase14_integration_governance.sql",
+      "0001_pg_baseline_foundation.sql",
+      "0002_pg_domain_foundation.sql",
+      "0003_pg_risk_fairness_persistence.sql",
+      "0004_pg_simulation_research_engines.sql",
+      "0005_pg_integration_governance.sql",
     ];
     assert.deepEqual(migrationResult.applied, expectedMigrations);
     assert.deepEqual(migrationResult.skipped, []);
 
-    const tables = conn.sqlite
-      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
-      .all() as Array<{ name: string }>;
-    const tableNames = tables.map((t) => t.name);
+    const tables = await conn.executor.query<{ table_name: string }>(
+      "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' ORDER BY table_name",
+    );
+    const tableNames = tables.map((t) => t.table_name);
     for (const required of [
       "decisions",
       "feedback",
@@ -109,12 +128,14 @@ test("database: temp DB migration discovery, idempotency, repository CRUD, and r
       assert.ok(tableNames.includes(required), `Expected table ${required} to exist`);
     }
 
-    const secondRun = runAdditiveMigrations(conn.sqlite);
+    const secondRun = await runAdditiveMigrations(conn);
     assert.deepEqual(secondRun.applied, []);
     assert.deepEqual(secondRun.skipped, expectedMigrations);
 
-    const health = checkDatabaseHealth(conn);
+    const health = await checkDatabaseHealth(conn);
     assert.equal(health.connected, true);
+    assert.equal(health.dialect, "postgresql");
+    assert.equal(health.migrationsOk, true);
     assert.equal(health.integrityOk, true);
 
     const decisionsRepo = new DecisionsRepository(conn.db);
@@ -169,18 +190,32 @@ test("database: temp DB migration discovery, idempotency, repository CRUD, and r
     });
     assert.equal(savedWeights.utilitarian, 0.3);
   } finally {
-    cleanup();
+    await cleanup();
   }
 
-  // Read-only verification against real lib/db/sqlite.db (never runs migrations on real DB)
-  const realConn = createDatabaseConnection();
+  // Persistent local PGlite directory survives close & reopen
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "aece-pglite-dir-"));
+  const pgliteDir = path.join(tempDir, "pgdata");
   try {
-    const realHealth = checkDatabaseHealth(realConn);
-    assert.equal(realHealth.connected, true);
-    assert.equal(realHealth.integrityOk, true);
-    assert.ok(realHealth.tables.decisions >= 4);
+    const connA = await createDatabaseConnection({ nodeEnv: "development", pgliteDataDir: pgliteDir });
+    await runAdditiveMigrations(connA);
+    const repoA = new DecisionsRepository(connA.db);
+    await repoA.create({
+      scenario: "Persistent PGlite check",
+      ethicalScore: 78,
+      decision: "CONDITIONAL",
+      explanation: "Directory persistence",
+      alternatives: ["Review"],
+      frameworkScores: { utilitarian: 78, deontological: 78, virtue: 78, care: 78, context: 78 },
+    });
+    await connA.close();
+
+    const connB = await createDatabaseConnection({ nodeEnv: "development", pgliteDataDir: pgliteDir });
+    const listB = await new DecisionsRepository(connB.db).list({ limit: 10, offset: 0 });
+    assert.equal(listB.total, 1);
+    await connB.close();
   } finally {
-    realConn.close();
+    fs.rmSync(tempDir, { recursive: true, force: true });
   }
 });
 
@@ -212,8 +247,8 @@ test("ai provider: gracefully handles unreachable Ollama server and missing mode
   assert.deepEqual(missingStatus.installedModels, ["mistral:latest"]);
 });
 
-test("api server /api/v1: health, validation, CORS, and error handling", async () => {
-  const { conn, cleanup } = makeIsolatedTempDb();
+test("api server /api/v1: health, incomplete-migrations 503, validation, CORS, and error handling", async () => {
+  const { conn, cleanup } = await makeIsolatedMemoryDb();
   const app = createApp({
     config: makeTestConfig(),
     database: conn,
@@ -221,6 +256,7 @@ test("api server /api/v1: health, validation, CORS, and error handling", async (
       throw new TypeError("ECONNREFUSED");
     },
     enableHttpLogging: false,
+    serveFrontend: false,
   });
 
   const server = http.createServer(app);
@@ -241,10 +277,11 @@ test("api server /api/v1: health, validation, CORS, and error handling", async (
     assert.equal(readyRes.status, 200);
     const readyJson = (await readyRes.json()) as {
       ok: boolean;
-      data: { ready: boolean; status: string; aiProvider: { available: boolean } };
+      data: { ready: boolean; status: string; database: { migrationsOk: boolean }; aiProvider: { available: boolean } };
     };
     assert.equal(readyJson.ok, true);
     assert.equal(readyJson.data.ready, true);
+    assert.equal(readyJson.data.database.migrationsOk, true);
     assert.equal(readyJson.data.status, "degraded");
     assert.equal(readyJson.data.aiProvider.available, false);
 
@@ -288,7 +325,6 @@ test("api server /api/v1: health, validation, CORS, and error handling", async (
     });
     assert.equal(corsRes.status, 403);
 
-    // Unknown API routes must return 404 both without and with authentication (never intercepted as 401)
     const notFoundV1Unauth = await fetch(`${baseUrl}/api/v1/does-not-exist`);
     assert.equal(notFoundV1Unauth.status, 404);
 
@@ -305,13 +341,12 @@ test("api server /api/v1: health, validation, CORS, and error handling", async (
     });
     assert.equal(notFoundLegacyAuth.status, 404);
 
-    // Protected legacy endpoints remain strictly gated by auth (401 without session)
     for (const protectedPath of ["/api/history", "/api/weights", "/api/system-status"]) {
       const protectedUnauth = await fetch(`${baseUrl}${protectedPath}`);
       assert.equal(protectedUnauth.status, 401, `Expected 401 for unauthenticated ${protectedPath}`);
     }
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
-    cleanup();
+    await cleanup();
   }
 });
